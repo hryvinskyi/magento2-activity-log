@@ -2,7 +2,7 @@
     "name": "hryvinskyi/magento2-activity-log",
     "description": "One journal of who did what in the store back office, through which channel and with what outcome; dashboard, search and detail views that channel modules extend",
     "type": "magento2-module",
-    "version": "1.4.0",
+    "version": "1.4.1",
     "license": "MIT",
     "authors": [
         {
@@ -25,6 +25,12 @@
         "magento/module-store": "*",
         "magento/module-ui": "*",
         "magento/module-user": "*"
+    },
+    "suggest": {
+        "hryvinskyi/magento2-admin-action-log": "Records what administrators do: admin requests and entity changes, before and after, per field",
+        "hryvinskyi/magento2-api-logger": "Records REST API calls, with a choice of endpoints and their secrets masked",
+        "hryvinskyi/magento2-mcp-server-activity-log": "Records every ability call an MCP client makes to the store",
+        "hryvinskyi/magento2-module-email-logger": "Records every email the store sends, with its recipients, content and outcome"
     },
     "autoload": {
         "files": [
