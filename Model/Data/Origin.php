@@ -16,9 +16,6 @@ use Hryvinskyi\ActivityLog\Api\Data\OriginInterface;
  */
 class Origin implements OriginInterface
 {
-    public const IP_MAX_LENGTH = 45;
-    public const USER_AGENT_MAX_LENGTH = 512;
-
     /**
      * @param int|null $storeId
      * @param string|null $ip

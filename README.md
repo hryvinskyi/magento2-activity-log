@@ -7,6 +7,9 @@ the journal, its dashboard, its search page and detail page. Channel modules rec
 - Records an **activity** per action: actor (admin, integration, customer, guest, CLI, cron), channel, action,
   subject, outcome (`success`, `failure`, `denied`), duration, store, IP, user agent and a correlation id shared by
   everything one operation caused.
+- The IP is the visitor's address as `hryvinskyi/magento2-client-address` reads it. Behind a proxy, name the header the
+  proxy sets in **Stores > Configuration > General > Web > Visitor Address**; else the IP is the address Magento
+  resolves, whose first `X-Forwarded-For` entry the visitor can write.
 - A web request in which nobody is signed in is anonymous. A program calling that way (a payment provider's webhook, a
   feed fetcher) is named by the first product of its user agent, `acme-webhook-invoker/1.2384`; the name is what the
   caller says, never checked. A browser stays plain "anonymous". The browsers are the `browserPrefixes` argument of
@@ -81,6 +84,7 @@ The older `?channel=`, `?correlation_id=` and `?actor_name=` still work.
 ## Requirements
 - Magento 2.4 with PHP 8.1 or later
 - `hryvinskyi/magento2-base` ^2.3
+- `hryvinskyi/magento2-client-address` ^1.1
 - `hryvinskyi/magento2-configuration-fields` ^1.0.11
 
 ## Installation

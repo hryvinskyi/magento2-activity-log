@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-10
+
+### Changed
+- An activity's IP is the visitor's address `Hryvinskyi\ClientAddress\Api\ClientAddressInterface` answers: the value
+  of the request header the store names as trusted (**Stores > Configuration > General > Web > Visitor Address**)
+  while it holds exactly one address, else the address Magento resolves. Before, it was always the address Magento
+  resolves, which takes the first entry of `X-Forwarded-For`, an entry the visitor writes.
+
+### Added
+- `OriginInterface::IP_MAX_LENGTH` (45) and `OriginInterface::USER_AGENT_MAX_LENGTH` (512): the longest IP address and
+  user agent an origin holds. `Model\Data\Origin` takes them from the interface, so `Origin::IP_MAX_LENGTH` and
+  `Origin::USER_AGENT_MAX_LENGTH` keep their values.
+- Requires `hryvinskyi/magento2-client-address` ^1.1.
+
 ## [1.4.1] - 2026-12-09
 
 ### Added

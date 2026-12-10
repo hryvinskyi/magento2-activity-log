@@ -17,6 +17,16 @@ namespace Hryvinskyi\ActivityLog\Api\Data;
 interface OriginInterface
 {
     /**
+     * Longest IP address an origin holds, in bytes: the longest written IPv6 address
+     */
+    public const IP_MAX_LENGTH = 45;
+
+    /**
+     * Longest user agent an origin holds, in characters
+     */
+    public const USER_AGENT_MAX_LENGTH = 512;
+
+    /**
      * Store the activity ran in, or null when it ran outside any store
      *
      * @return int|null
