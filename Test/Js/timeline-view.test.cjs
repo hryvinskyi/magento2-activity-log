@@ -785,6 +785,19 @@ test('timeline: "Load more" continues the last day, moves focus to the first new
     assert.equal(t.slot('paging').hidden, true);
 });
 
+test('timeline: a host that shows what "Changes only" hides asks for that count with the first page only', async () => {
+    const t = mounted({countHidden: true});
+
+    t.timeline.show(SEARCH);
+    assert.equal(t.search.calls[0].query.countHidden, true, 'the first page asks for the count');
+    t.search.calls[0].resolve(resultPage({events: [event({id: 2})], total: {count: 2, atLeast: false},
+        nextCursor: 'after-2'}));
+    await flush();
+    fire(t.slot('more'), 'click');
+    assert.equal(t.search.calls[1].query.cursor, 'after-2');
+    assert.equal('countHidden' in t.search.calls[1].query, false, 'a later page carries no counts to ask for');
+});
+
 test('timeline: only the latest search draws; an older answer or its next page is dropped', async () => {
     const t = mounted();
     const newer = Object.assign({}, SEARCH, {chips: []});
@@ -1002,46 +1015,78 @@ test('search client: refusals carry the server\'s reason; anything else fails wi
     assert.equal(browser.fetches.length, 5);
 });
 
-test('summary: the filters are counted at once; the overall counts follow from the first page of the search', async () => {
+test('summary: the filters are counted at once; the overall counts follow from the first page, as changes or as activities', () => {
     const doc = new FakeDocument();
     const element = doc.createElement('span');
-    const search = fakeSearch();
-    const reported = [];
     const summary = load('search-page/summary').create(element, {
         words: {filtersOne: '%1 filter', filtersMany: '%1 filters', overallOne: '%1 matching change overall, %2 in range',
-            overallMany: '%1 matching changes overall, %2 in range'},
+            overallMany: '%1 matching changes overall, %2 in range',
+            overallActivityOne: '%1 matching activity overall, %2 in range',
+            overallActivityMany: '%1 matching activities overall, %2 in range'},
         formatNumber: (value) => value.toLocaleString('en-US'),
-        countText: (bounded) => bounded.count.toLocaleString('en-US') + (bounded.atLeast ? '+' : ''),
-        search: search,
-        report: (failure) => reported.push(failure),
-        signal: new AbortController().signal
+        countText: (bounded) => bounded.count.toLocaleString('en-US') + (bounded.atLeast ? '+' : '')
     });
     const two = Object.assign({}, SEARCH, {chips: [{key: 'by', value: 'john'}, {key: 'field', value: 'price'}]});
+    const everything = Object.assign({}, two, {changesOnly: false});
 
-    summary.follow(two, 'timeline');
-    assert.equal(element.textContent, '2 filters');
-    assert.equal(search.calls.length, 0, 'the timeline reads the counts anyway');
-    summary.report(SEARCH, resultPage({overall: {count: 5, atLeast: false}, total: {count: 1, atLeast: false}}));
-    assert.equal(element.textContent, '2 filters', 'counts of another search are not written');
-    summary.report(two, resultPage({overall: {count: 10000, atLeast: true}, total: {count: 8, atLeast: false}}));
+    summary.show(two, null);
+    assert.equal(element.textContent, '2 filters', 'the counts are not known yet');
+    summary.show(two, resultPage({overall: {count: 10000, atLeast: true}, total: {count: 8, atLeast: false}}));
     assert.equal(element.textContent, '2 filters · 10,000+ matching changes overall, 8 in range');
-
-    summary.follow(SEARCH, 'grid');
-    assert.equal(search.calls[0].query.limit, 1, 'the grid view asks for the counts alone');
-    summary.follow(two, 'grid');
-    assert.equal(search.calls[0].signal.aborted, true);
-    search.calls[1].resolve(resultPage({overall: {count: 1, atLeast: false}, total: {count: 1, atLeast: false}}));
-    await flush();
+    summary.show(two, resultPage({overall: {count: 1, atLeast: false}, total: {count: 1, atLeast: false}}));
     assert.equal(element.textContent, '2 filters · 1 matching change overall, 1 in range');
+    summary.show(everything, resultPage({overall: {count: 3, atLeast: false}, total: {count: 2, atLeast: false}}));
+    assert.equal(element.textContent, '2 filters · 3 matching activities overall, 2 in range',
+        'with the switch off the matches are not all changes');
+    summary.show(everything, resultPage({overall: {count: 1, atLeast: false}, total: {count: 1, atLeast: false}}));
+    assert.equal(element.textContent, '2 filters · 1 matching activity overall, 1 in range');
 
-    summary.follow(Object.assign({}, SEARCH, {chips: []}), 'grid');
-    assert.equal(element.textContent, '');
-    assert.equal(search.calls.length, 2, 'a search without filters has nothing to sum up');
+    summary.show(Object.assign({}, SEARCH, {chips: []}), resultPage({}));
+    assert.equal(element.textContent, '', 'a search without filters has nothing to sum up');
+});
+
+test('first page: the timeline\'s is handed on; the grid asks for one of its own while it has filters or "Changes only" hides something', async () => {
+    const search = fakeSearch();
+    const reported = [];
+    const pages = [];
+    const reader = load('search-page/first-page').create({
+        search: search,
+        report: (failure) => reported.push(failure),
+        signal: new AbortController().signal,
+        onPage: (shown, page) => pages.push({shown, page})
+    });
+    const two = Object.assign({}, SEARCH, {chips: [{key: 'by', value: 'john'}, {key: 'field', value: 'price'}]});
+    const bare = Object.assign({}, SEARCH, {chips: []});
+    const first = resultPage({total: {count: 1, atLeast: false}});
+
+    reader.follow(two, 'timeline');
+    assert.equal(search.calls.length, 0, 'the timeline reads the first page anyway');
+    reader.report(SEARCH, first);
+    assert.equal(pages.length, 0, 'the first page of another search is not handed on');
+    reader.report(two, first);
+    assert.ok(pages.length === 1 && pages[0].shown === two && pages[0].page === first);
+
+    reader.follow(SEARCH, 'grid');
+    assert.equal(search.calls[0].query.limit, 1, 'the grid view asks for the counts alone');
+    reader.follow(two, 'grid');
+    assert.equal(search.calls[0].signal.aborted, true, 'an older search\'s request is given up');
+    search.calls[0].resolve(resultPage({}));
+    search.calls[1].resolve(first);
+    await flush();
+    assert.equal(pages.length, 2);
+    assert.ok(pages[1].shown === two && pages[1].page === first);
+
+    reader.follow(bare, 'grid');
+    assert.deepEqual(plain(search.calls[2].query),
+        {range: {from: bare.range.from, to: bare.range.to}, chips: [], changesOnly: true, countHidden: true,
+            cursor: null, limit: 1},
+        'without filters the grid still asks, for what "Changes only" hides');
+    reader.follow(Object.assign({}, bare, {changesOnly: false}), 'grid');
+    assert.equal(search.calls.length, 3, 'without filters and with the switch off there is nothing to ask for');
     assert.equal(reported.length, 0);
 });
 
-test('summary: a request for the counts lets go of the page\'s signal once it settled', async () => {
-    const doc = new FakeDocument();
+test('first page: a request lets go of the page\'s signal once it settled, and only a failure that was not asked for is reported', async () => {
     const listening = new Set();
     const pageSignal = {
         aborted: false,
@@ -1049,21 +1094,20 @@ test('summary: a request for the counts lets go of the page\'s signal once it se
         removeEventListener: (type, handler) => listening.delete(handler)
     };
     const search = fakeSearch();
-    const summary = load('search-page/summary').create(doc.createElement('span'), {
-        words: {filtersOne: '%1 filter', filtersMany: '%1 filters', overallOne: '%1 overall, %2 in range',
-            overallMany: '%1 overall, %2 in range'},
-        formatNumber: String,
-        countText: (bounded) => String(bounded.count),
+    const reported = [];
+    const reader = load('search-page/first-page').create({
         search: search,
-        report: () => {},
-        signal: pageSignal
+        report: (failure) => reported.push(failure),
+        signal: pageSignal,
+        onPage: () => {}
     });
 
-    summary.follow(SEARCH, 'grid');
-    summary.follow(Object.assign({}, SEARCH, {changesOnly: false}), 'grid');
+    reader.follow(SEARCH, 'grid');
+    reader.follow(Object.assign({}, SEARCH, {changesOnly: false}), 'grid');
     assert.equal(listening.size, 2, 'each request in flight ends with the page');
     search.calls[0].reject({kind: 'aborted'});
-    search.calls[1].resolve(resultPage({overall: {count: 1, atLeast: false}, total: {count: 1, atLeast: false}}));
+    search.calls[1].reject({kind: 'failed'});
     await flush();
     assert.equal(listening.size, 0, 'settled requests leave no listener behind');
+    assert.deepEqual(plain(reported), [{kind: 'failed'}]);
 });

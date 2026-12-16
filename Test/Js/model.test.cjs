@@ -152,12 +152,12 @@ test('grid: a cell asks for the whole request alone through the bubbling criteri
     assert.deepEqual(plain(sent[1].detail), {key: 'by', value: 'jane', alone: false});
 
     const state = load('search/search-state').withCriterion(
-        {chips: [{key: 'by', value: 'john'}], range: {preset: '7d', from: 1, to: 2}, changesOnly: true, view: 'grid'},
+        {chips: [{key: 'by', value: 'john'}], range: {preset: '7d', from: 1, to: 2}, changesOnlyChoice: true,
+            view: 'grid'},
         load('search/criterion-event').read(sent[0].detail),
-        {keys: ['by', 'request'], changeChannels: ['zz_change'], channels: {}}
+        {keys: ['by', 'request'], noChangeKeys: ['request'], changeChannels: ['zz_change'], channels: {}}
     );
     assert.deepEqual(plain(state.state.chips), [{key: 'request', value: 'op1'}], 'the request replaces the chips');
-    assert.equal(state.state.changesOnly, false);
 });
 
 test('change cell: a row\'s values are worked out once while its cell draws, and again only when they change', () => {

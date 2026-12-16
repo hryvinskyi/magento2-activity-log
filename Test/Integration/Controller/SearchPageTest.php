@@ -11,12 +11,12 @@ namespace Hryvinskyi\ActivityLog\Test\Integration\Controller;
 
 use Hryvinskyi\ActivityLog\Api\Data\Search\RangePreset;
 use Hryvinskyi\ActivityLog\Model\Search\ChangeChannels;
+use Hryvinskyi\ActivityLog\Model\Search\Example\ConfiguredExample;
 use Hryvinskyi\ActivityLog\Model\Search\ExamplePool;
 use Hryvinskyi\ActivityLog\Model\Search\KeyDescriptionPool;
 use Hryvinskyi\ActivityLog\Model\Search\Preference\ResultView;
 use Hryvinskyi\ActivityLog\Model\Search\Preference\SearchPreferenceStorageInterface;
 use Hryvinskyi\ActivityLog\Model\Search\Query\SearchQueryBuilder;
-use Hryvinskyi\ActivityLog\Test\Integration\Controller\Fixture\FixedExample;
 use Hryvinskyi\ActivityLog\Test\Integration\Model\Search\Fixture\FixedUserContext;
 use Hryvinskyi\ActivityLog\Test\Integration\Model\Search\Fixture\SearchFixture;
 use Hryvinskyi\ActivityLog\ViewModel\SearchPage;
@@ -97,6 +97,11 @@ class SearchPageTest extends AbstractBackendController
             'an admin who never chose sees the timeline of changes only'
         );
         self::assertSame('activity_search', is_array($config['grid'] ?? null) ? $config['grid']['param'] : null);
+        self::assertContains(
+            'request',
+            is_array($config['noChangeKeys'] ?? null) ? $config['noChangeKeys'] : [],
+            'a request\'s activities include those that record no changes, so its key switches "Changes only" off'
+        );
 
         $timeline = $this->printedConfig('activity-timeline-config');
         self::assertIsArray($timeline['verbs'] ?? null);
@@ -135,7 +140,12 @@ class SearchPageTest extends AbstractBackendController
 
     public function testPrintsTheContributedExamples(): void
     {
-        $example = new FixedExample('Test example', [['key' => 'by', 'value' => 'jane']], RangePreset::LastThirtyDays);
+        $example = $this->_objectManager->create(ConfiguredExample::class, [
+            'title' => 'Test example',
+            'chips' => ['jane' => ['key' => 'by', 'value' => 'jane']],
+            'preset' => RangePreset::LastThirtyDays->value,
+        ]);
+        self::assertInstanceOf(ConfiguredExample::class, $example);
         $this->_objectManager->addSharedInstance(new ExamplePool(['test' => $example]), ExamplePool::class);
         $this->dispatch($this->uri);
 

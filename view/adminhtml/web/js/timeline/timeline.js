@@ -33,6 +33,8 @@
  *   only when its action is given;
  * - examples (optional): [{title, chips: [{key, value}], rangeLabel}] — the cards of the empty log;
  * - onPage(search, page) (optional): told the first page of every search shown (its counts, for a summary);
+ * - countHidden (optional): true asks the first page of every search for the count of what "Changes only" hides
+ *   (the page's "hidden", for onPage), for a host that says so; not asked unless true;
  * - pageSize (optional): activities per page, 50 unless given;
  * - countLine (optional): false leaves out the line above the results that counts them and names the range, for a
  *   host that shows its own count; shown unless false;
@@ -290,7 +292,7 @@ define([
                 drawHead(generation);
                 drawNotice(page);
                 box.querySelector('[data-slot="title"]').textContent = own === null
-                    ? wording.fill(words.noResultsTitle, options.describeRange(generation.search.range).label)
+                    ? wording.fill(way.title, options.describeRange(generation.search.range).label)
                     : own.title;
                 box.querySelector('[data-slot="text"]').textContent = own === null ? way.hint : own.text;
                 offer(way.widen, actions.widen, 'widen', words.widen, 'activity-stream__primary');
@@ -366,13 +368,19 @@ define([
          * @returns {Object} The query of a page of the generation's search
          */
         function query(generation, cursor) {
-            return {
+            var asked = {
                 range: {from: generation.search.range.from, to: generation.search.range.to},
                 chips: generation.search.chips,
                 changesOnly: generation.search.changesOnly,
                 cursor: cursor,
                 limit: pageSize
             };
+
+            if (options.countHidden === true && cursor === null) {
+                asked.countHidden = true;
+            }
+
+            return asked;
         }
 
         /**

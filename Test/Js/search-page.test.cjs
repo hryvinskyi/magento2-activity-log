@@ -41,62 +41,127 @@ const WORDS = {
     calendarFrom: 'Click a start day', calendarTo: 'Now click the end day.', fromDate: 'Enter the start date.',
     fromTime: 'Enter the start time.', toDate: 'Enter the end date.', toTime: 'Enter the end time.',
     filtersOne: '%1 filter', filtersMany: '%1 filters', overallOne: '%1 overall, %2 in range',
-    overallMany: '%1 overall, %2 in range',
+    overallMany: '%1 overall, %2 in range', overallActivityOne: '%1 matching activity overall, %2 in range',
+    overallActivityMany: '%1 matching activities overall, %2 in range',
+    changesForced: 'Off while a filter asks for activities without changes',
+    hiddenOne: '%1 activity without changes is hidden', hiddenMany: '%1 activities without changes are hidden',
+    showHidden: 'Show them',
     presets: {hour: 'Last hour', today: 'Today', yesterday: 'Yesterday', '7d': 'Last 7 days', '30d': 'Last 30 days',
         custom: 'Custom'},
     groups: {fields: 'Fields', records: 'Records', people: 'People & clients', types: 'Entity types', other: 'Other'}
 };
 
-const opening = (search, preferences = {view: 'timeline', changesOnly: true}, changeChannels = ['zz_change']) =>
+/** What every page-state function is told about the page: its keys, and which searches need every activity */
+const CONTEXT = Object.freeze({
+    keys: KEY_CODES.concat(['zz_nochange']),
+    noChangeKeys: ['zz_nochange'],
+    changeChannels: ['zz_change'],
+    channels: CHANNELS
+});
+
+const opening = (search, preferences = {view: 'timeline', changesOnly: true}) =>
     load('search/search-state').initial({
         search: search,
-        keys: KEY_CODES,
+        keys: CONTEXT.keys,
         nowMs: NOW,
         zone: copenhagen(),
-        preferences: preferences,
-        changeChannels: changeChannels,
-        channels: CHANNELS
+        preferences: preferences
     });
 
-test('page state: a link opens on its chips and range; the menu links open on what they name', () => {
+/** "Changes only" as the page draws it for a state */
+const drawn = (state, context = CONTEXT) => plain(load('search/search-state').changesSwitch(state, context));
+const ON = {offered: true, checked: true, forced: false};
+const FORCED = {offered: true, checked: false, forced: true};
+const OFF = {offered: true, checked: false, forced: false};
+
+test('page state: a link opens on its chips and range', () => {
     const plainLink = opening('');
     assert.deepEqual(plain(plainLink.chips), []);
     assert.equal(plainLink.range.preset, '7d', 'the default range is the last 7 days');
-    assert.equal(plainLink.changesOnly, true);
     assert.equal(plainLink.view, 'timeline');
 
-    const plainChannel = opening('?channel=zz_one');
-    assert.deepEqual(plain(plainChannel.chips), [{key: 'channel', value: 'zz_one'}]);
-    assert.equal(plainChannel.changesOnly, false, 'a channel with no diff would be hidden by "Changes only"');
-
-    const changeChannel = opening('?channel=zz_change');
-    assert.equal(changeChannel.changesOnly, true, 'a channel that records changes keeps the admin\'s choice');
-    assert.equal(opening('?channel=Change%20channel').changesOnly, true, 'a channel is known by its label too');
-
+    assert.deepEqual(plain(opening('?channel=zz_one').chips), [{key: 'channel', value: 'zz_one'}]);
     const request = opening('?correlation_id=c7a1e9&range=30d');
     assert.deepEqual(plain(request.chips), [{key: 'request', value: 'c7a1e9'}], 'the old link parameter still works');
     assert.equal(request.range.preset, '30d');
-    assert.equal(request.changesOnly, false, 'every activity of a request is shown, as following it in the timeline');
-
     assert.deepEqual(plain(opening('?actor_name=jane').chips), [{key: 'by', value: 'jane'}]);
-    assert.equal(opening('?actor_name=jane').changesOnly, true);
 
-    const off = opening('', {view: 'grid', changesOnly: false});
-    assert.equal(off.changesOnly, false);
-    assert.equal(off.view, 'grid');
+    assert.equal(opening('', {view: 'grid', changesOnly: false}).view, 'grid');
     assert.equal(opening('', {view: 'board', changesOnly: true}).view, 'timeline', 'an unknown view falls back');
-    assert.equal(opening('', undefined, []).changesOnly, false, 'without a change channel the switch is off');
 
     const broken = opening('?range=never&by=jane');
     assert.equal(broken.range.preset, '7d', 'an unreadable range opens on the default one');
     assert.equal(broken.dropped, 1);
 });
 
+test('page state: chips need every activity for a key listed as matching none with changes, or a channel without them', () => {
+    const state = load('search/search-state');
+    const rows = [
+        [{key: 'zz_nochange', value: 'x'}, true, 'a key whose matches record no changes'],
+        [{key: 'channel', value: 'zz_one'}, true, 'a channel that records no changes'],
+        [{key: 'channel', value: 'zz_change'}, false, 'a channel that records changes'],
+        [{key: 'channel', value: 'Change channel'}, false, 'a channel is known by its label too'],
+        [{key: 'by', value: 'jane'}, false, 'a key that says nothing about changes']
+    ];
+
+    rows.forEach(([chip, needs, rule]) => {
+        assert.equal(state.needsAllActivity([{key: 'by', value: 'ann'}, chip], CONTEXT), needs, rule);
+    });
+});
+
+test('page state: "Changes only" is the admin\'s choice, forced off while the chips need every activity', () => {
+    const state = load('search/search-state');
+    const noChange = [{key: 'zz_nochange', value: 'x'}];
+    const on = opening('');
+    const off = opening('', {view: 'timeline', changesOnly: false});
+
+    assert.deepEqual(drawn(on), ON, 'chosen, and nothing needs every activity');
+    assert.deepEqual(drawn(state.update(on, {chips: noChange})), FORCED, 'chosen, but a chip needs every activity');
+    assert.deepEqual(drawn(off), OFF, 'the admin switched it off');
+    assert.deepEqual(drawn(state.update(off, {chips: noChange})), OFF,
+        'a switch the admin turned off is not said to be forced');
+    assert.deepEqual(drawn(on, Object.assign({}, CONTEXT, {changeChannels: []})),
+        {offered: false, checked: false, forced: false}, 'without a channel that records changes there is no switch');
+});
+
+test('page state: every way the chips change leaves the choice alone, so the switch is back once the chip goes', () => {
+    const state = load('search/search-state');
+    const typed = state.update(opening('?by=jane'),
+        {chips: [{key: 'by', value: 'jane'}, {key: 'zz_nochange', value: 'x'}]});
+    assert.deepEqual(drawn(typed), FORCED, 'a chip typed in the bar or applied from the panel');
+    assert.deepEqual(drawn(state.update(typed, {chips: typed.chips.slice(0, -1)})), ON, 'the chip removed');
+
+    const linked = opening('?channel=zz_one');
+    assert.deepEqual(drawn(linked), FORCED, 'a link that asks for a channel without changes');
+    assert.deepEqual(drawn(state.update(linked, {chips: []})), ON, 'the link did not switch the choice off');
+
+    const asked = state.withCriterion(opening('?by=jane'), {key: 'zz_nochange', value: 'x'}, CONTEXT).state;
+    assert.deepEqual(drawn(asked), FORCED, 'a filter another part of the page asked for');
+    assert.deepEqual(drawn(state.update(asked, {chips: []})), ON);
+
+    const example = state.withExample(opening(''), {chips: [{key: 'channel', value: 'zz_one'}], preset: '7d'},
+        CONTEXT.keys, NOW, copenhagen()).state;
+    assert.deepEqual(drawn(example), FORCED, 'an example that holds such a chip');
+    assert.deepEqual(drawn(state.update(example, {chips: []})), ON);
+});
+
+test('page state: a request asks for changes only while the switch is in effect, and never sees the choice', () => {
+    const state = load('search/search-state');
+    const zone = copenhagen();
+    const forced = state.update(opening(''), {chips: [{key: 'channel', value: 'zz_one'}]});
+
+    const during = state.snapshot(forced, CONTEXT, NOW, zone);
+    assert.deepEqual(Object.keys(during), ['chips', 'range', 'changesOnly']);
+    assert.equal(during.changesOnly, false);
+    assert.equal(state.gridParam(during).changes, '0');
+    assert.equal(state.snapshot(state.update(forced, {chips: []}), CONTEXT, NOW, zone).changesOnly, true);
+});
+
 test('page state: requests take the range up to now; the grid and the link get the search in their own form', () => {
     const state = load('search/search-state');
     const zone = copenhagen();
     const opened = opening('?by=jane&config=carriers/freeshipping/active&range=hour');
-    const later = state.snapshot(opened, NOW + 3600000, zone);
+    const later = state.snapshot(opened, CONTEXT, NOW + 3600000, zone);
 
     assert.deepEqual(plain(later.range), {preset: 'hour', from: NOW, to: NOW + 3600000},
         'a page left open an hour asks for the hour that ends now');
@@ -111,34 +176,29 @@ test('page state: requests take the range up to now; the grid and the link get t
     assert.equal(state.linkQuery(opening('?by=jane')), 'by=jane', 'the default range is left out of the link');
 
     const custom = state.update(opened, {range: {preset: 'custom', from: 1000, to: 2000}});
-    assert.deepEqual(plain(state.snapshot(custom, NOW, zone).range), {preset: 'custom', from: 1000, to: 2000},
+    assert.deepEqual(plain(state.snapshot(custom, CONTEXT, NOW, zone).range), {preset: 'custom', from: 1000, to: 2000},
         'a typed range stays as typed');
     assert.equal(state.linkQuery(custom), 'by=jane&config=carriers%2Ffreeshipping%2Factive&range=1000-2000');
 });
 
-test('page state: a filter another part of the page asks for obeys the grammar and may switch changes-only off', () => {
+test('page state: a filter another part of the page asks for obeys the grammar', () => {
     const state = load('search/search-state');
-    const context = {keys: KEY_CODES, changeChannels: ['zz_change'], channels: CHANNELS};
     const opened = opening('?by=jane');
 
-    const byRequest = state.withCriterion(opened, {key: 'request', value: 'c7a1e9'}, context);
+    const byRequest = state.withCriterion(opened, {key: 'request', value: 'c7a1e9'}, CONTEXT);
     assert.ok(byRequest.ok);
     assert.deepEqual(plain(byRequest.state.chips), [{key: 'by', value: 'jane'}, {key: 'request', value: 'c7a1e9'}]);
-    assert.equal(byRequest.state.changesOnly, false);
-    assert.equal(opened.changesOnly, true, 'the state is copied, never changed');
+    assert.deepEqual(plain(opened.chips), [{key: 'by', value: 'jane'}], 'the state is copied, never changed');
 
-    const byActor = state.withCriterion(opened, {key: 'by', value: 'ERP sync'}, context);
-    assert.equal(byActor.state.changesOnly, true);
-
-    const unknown = state.withCriterion(opened, {key: 'colour', value: 'red'}, context);
+    const unknown = state.withCriterion(opened, {key: 'colour', value: 'red'}, CONTEXT);
     assert.deepEqual(plain(unknown.state.chips[1]), {key: 'text', value: 'colour: red'},
         'a key the page does not know is searched as text');
 
     let full = opened;
     for (let i = 0; i < 19; i += 1) {
-        full = state.withCriterion(full, {key: 'by', value: 'actor ' + i}, context).state;
+        full = state.withCriterion(full, {key: 'by', value: 'actor ' + i}, CONTEXT).state;
     }
-    const refused = state.withCriterion(full, {key: 'by', value: 'one too many'}, context);
+    const refused = state.withCriterion(full, {key: 'by', value: 'one too many'}, CONTEXT);
     assert.deepEqual([refused.ok, refused.error, refused.state.chips.length], [false, 'limit', 20]);
 });
 
@@ -263,7 +323,7 @@ test('page config: the printed config is checked before the page uses it', () =>
         suggestUrl: 'https://shop.test/admin/activitylog/activity/suggest/key/abc/',
         preferenceUrl: '/admin/activitylog/activity/savePreference/key/abc/',
         formKey: 'fk', timeZone: 'Europe/Copenhagen', locale: 'en_GB', serverNowMs: NOW, timeoutMs: 20000,
-        keys: KEYS, channels: CHANNELS, changeChannels: ['zz_change'],
+        keys: KEYS, channels: CHANNELS, changeChannels: ['zz_change'], noChangeKeys: ['request'],
         preferences: {view: 'grid', changesOnly: false},
         examples: [{title: 'Prices', chips: [{key: 'field', value: 'price'}], preset: '30d'}],
         grid: {provider: 'p', paging: 'g', selections: 's', exportButton: 'e', exportOption: 'csv',
@@ -275,6 +335,8 @@ test('page config: the printed config is checked before the page uses it', () =>
     assert.equal(parsed.searchUrl, good.searchUrl);
     assert.deepEqual(plain(parsed.keys.map((description) => description.key)), KEY_CODES);
     assert.deepEqual(plain(parsed.preferences), {view: 'grid', changesOnly: false});
+    assert.deepEqual(Array.from(parsed.noChangeKeys ?? []), ['request'],
+        'the keys whose matches record no changes reach the page');
     assert.equal(parsed.wording.presets['30d'], 'Last 30 days');
 
     const broken = (changes) => () => pageConfig.parse(Object.assign({}, good, changes));
@@ -283,6 +345,7 @@ test('page config: the printed config is checked before the page uses it', () =>
     assert.throws(broken({serverNowMs: '1'}), {name: 'PageConfigError'});
     assert.throws(broken({wording: Object.assign({}, WORDS, {limit: undefined})}), {name: 'PageConfigError'});
     assert.throws(broken({examples: [{title: 'x', chips: 'by: x', preset: '7d'}]}), {name: 'PageConfigError'});
+    assert.throws(broken({noChangeKeys: ['request', 7]}), {name: 'PageConfigError'});
     assert.throws(broken({keys: [{key: 'Bad Key'}]}), {name: 'SearchShapeError'});
     assert.throws(() => pageConfig.parse(null), {name: 'PageConfigError'});
     assert.throws(broken({grid: Object.assign({}, good.grid, {selections: undefined})}), {name: 'PageConfigError'},
@@ -291,7 +354,7 @@ test('page config: the printed config is checked before the page uses it', () =>
 
 test('search event: the results area is told the search and the view, and can check what it is told', () => {
     const searchEvent = load('search/search-event');
-    const snapshot = load('search/search-state').snapshot(opening('?by=jane'), NOW, copenhagen());
+    const snapshot = load('search/search-state').snapshot(opening('?by=jane'), CONTEXT, NOW, copenhagen());
     const detail = searchEvent.detail(snapshot, 'grid');
 
     assert.equal(searchEvent.NAME, 'activity-search:search');
@@ -681,6 +744,73 @@ test('filters panel: shows the chips, keeps values a select does not list, appli
     fire(panel, 'keydown', {key: 'Escape'});
     assert.equal(panel.hidden, true, 'Esc closes the panel');
     assert.equal(doc.activeElement, toggle, 'the focus goes back to the Filters button');
+});
+
+test('changes switch: drawn forced off with the reason, given back to the admin, and the admin\'s choice reported', () => {
+    const doc = new FakeDocument();
+    const el = builder(doc);
+    const input = el('input', {type: 'checkbox', 'data-role': 'changes-only'});
+    const label = el('label', {'data-role': 'changes-label'}, [input]);
+    const chosen = [];
+    doc.body.appendChild(label);
+    const changesSwitch = load('search-page/changes-switch').create(input, label, {
+        words: WORDS,
+        onChoose: (checked) => chosen.push(checked),
+        signal: new AbortController().signal
+    });
+
+    changesSwitch.render({offered: true, checked: false, forced: true});
+    assert.deepEqual([input.checked, input.disabled, label.getAttribute('aria-disabled'), label.getAttribute('title')],
+        [false, true, 'true', WORDS.changesForced], 'unchecked, locked, and the label says why');
+
+    changesSwitch.render({offered: true, checked: true, forced: false});
+    assert.deepEqual([input.checked, input.disabled, label.hasAttribute('aria-disabled'), label.hasAttribute('title')],
+        [true, false, false, false], 'the switch is the admin\'s again');
+
+    input.checked = false;
+    fire(input, 'change');
+    assert.deepEqual(chosen, [false], 'the admin\'s change is reported with what the box now says');
+});
+
+test('hidden note: says how many activities "Changes only" hides, in words for one or many, and "Show them" asks to show them', () => {
+    const doc = new FakeDocument();
+    const el = builder(doc);
+    const text = el('span', {'data-role': 'changes-hidden-text'});
+    const button = el('button', {type: 'button', 'data-role': 'show-hidden'});
+    const element = el('span', {'data-role': 'changes-hidden', hidden: true}, [text, button]);
+    const asked = [];
+    doc.body.appendChild(element);
+    const note = load('search-page/changes-hidden').create(element, {
+        words: WORDS,
+        formatCount: (bounded) => bounded.count.toLocaleString('en-US') + (bounded.atLeast ? '+' : ''),
+        onShow: () => asked.push('show'),
+        signal: new AbortController().signal
+    });
+    const on = {chips: [], changesOnly: true};
+    const shown = (hidden, search = on) => {
+        note.show({hidden: hidden}, search);
+
+        return element.hidden ? null : text.textContent;
+    };
+
+    assert.equal(shown({count: 2929, atLeast: false}), '2,929 activities without changes are hidden');
+    assert.equal(button.textContent, 'Show them');
+    assert.equal(shown({count: 1, atLeast: false}), '1 activity without changes is hidden');
+    assert.equal(shown({count: 10000, atLeast: true}), '10,000+ activities without changes are hidden',
+        'a count that stopped at the bound says so');
+
+    assert.equal(shown(null), null, 'nothing counted, nothing to say');
+    assert.equal(shown({count: 0, atLeast: false}), null, 'nothing hidden');
+    assert.equal(shown({count: 5, atLeast: false}, {chips: [], changesOnly: false}), null,
+        'with the switch off nothing is hidden');
+
+    shown({count: 3, atLeast: false});
+    note.clear();
+    assert.equal(element.hidden, true, 'cleared while the next search loads');
+
+    shown({count: 3, atLeast: false});
+    fire(button, 'click');
+    assert.deepEqual(asked, ['show']);
 });
 
 /**

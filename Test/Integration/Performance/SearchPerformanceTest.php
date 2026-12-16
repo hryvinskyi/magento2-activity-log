@@ -16,6 +16,7 @@ use Hryvinskyi\ActivityLog\Model\Search\ActivitySearch;
 use Hryvinskyi\ActivityLog\Model\Search\ChangeChannels;
 use Hryvinskyi\ActivityLog\Model\Search\ConditionPool;
 use Hryvinskyi\ActivityLog\Model\Search\CriteriaResolver;
+use Hryvinskyi\ActivityLog\Model\Search\HiddenActivityCount;
 use Hryvinskyi\ActivityLog\Model\Search\Query\SearchQueryBuilder;
 use Hryvinskyi\ActivityLog\Model\Search\Query\TimeScope;
 use Hryvinskyi\ActivityLog\Model\Search\RequestCondition;
@@ -37,10 +38,12 @@ use PHPUnit\Framework\TestCase;
 /**
  * The search shapes the log page, the record panels and the setting history send, over a million activities
  *
- * Each shape is a whole search — the page and every count it carries — timed as the median of five runs after a
- * warm-up, and must answer within BUDGET_MS; the worst plain text a person can send, eight one-letter words, within
- * WORST_TEXT_BUDGET_MS. The page query's plan and the timings are written to standard error so a run shows what the
- * database did. The grid's shapes are a page of the grid's collection with the search
+ * Each shape is a whole search — the page and every count it carries, with the count of what "changes only" hides for
+ * the shapes of the log page, which asks for it (the record panels and the setting history do not) — timed as the
+ * median of five runs after a warm-up, and must answer within BUDGET_MS; the worst plain text a person can send,
+ * eight one-letter words, within WORST_TEXT_BUDGET_MS. The page query's plan, the timings and the hidden count are
+ * written to standard error so a run shows what the database did. The grid's shapes are a page of the grid's
+ * collection with the search
  * applied, sorted by a column with an index and by columns without one, read with its computed columns and its count
  * up to the bound.
  */
@@ -61,6 +64,11 @@ class SearchPerformanceTest extends TestCase
      */
     private static ?ActivitySearch $engine = null;
 
+    /**
+     * @var HiddenActivityCount|null
+     */
+    private static ?HiddenActivityCount $hiddenCount = null;
+
     public static function setUpBeforeClass(): void
     {
         self::journal()->seed();
@@ -70,25 +78,29 @@ class SearchPerformanceTest extends TestCase
     {
         self::journal()->remove();
         self::$engine = null;
+        self::$hiddenCount = null;
     }
 
     /**
-     * @return array<string, array{0: int, 1: list<array{0: string, 1: string}>, 2?: float}>
+     * Days (0 for all time), filters, whether the caller asks for the count of what "changes only" hides, budget
+     *
+     * @return array<string, array{0: int, 1: list<array{0: string, 1: string}>, 2: bool, 3?: float}>
      */
     public static function shapes(): array
     {
         return [
-            'last 7 days, no filters' => [7, []],
-            'last 30 days, one record by id' => [30, [['record', '#recent']]],
-            'all time, one record by id' => [0, [['record', '#recent']]],
-            'all time, one setting by its exact path' => [0, [['path', PerformanceJournal::RARE_PATH]]],
-            'last 30 days, text in a value' => [30, [['value', 'cotton']]],
-            'last 30 days, a word in nearly every activity' => [30, [['text', 'item']]],
-            'last 30 days, a word in no activity' => [30, [['text', 'zaltz']]],
-            'last 30 days, two common words' => [30, [['text', 'item cotton']]],
+            'last 7 days, no filters' => [7, [], true],
+            'last 30 days, one record by id' => [30, [['record', '#recent']], true],
+            'all time, one record by id' => [0, [['record', '#recent']], false],
+            'all time, one setting by its exact path' => [0, [['path', PerformanceJournal::RARE_PATH]], false],
+            'last 30 days, text in a value' => [30, [['value', 'cotton']], true],
+            'last 30 days, a word in nearly every activity' => [30, [['text', 'item']], true],
+            'last 30 days, a word in no activity' => [30, [['text', 'zaltz']], true],
+            'last 30 days, two common words' => [30, [['text', 'item cotton']], true],
             'last 30 days, a filter of eight single letters' => [
                 30,
                 [['text', 'a b c d e f g h i j k l m']],
+                true,
                 self::WORST_TEXT_BUDGET_MS,
             ],
         ];
@@ -97,11 +109,16 @@ class SearchPerformanceTest extends TestCase
     /**
      * @param int $days 0 for all time
      * @param list<array{0: string, 1: string}> $chips
+     * @param bool $countsHidden Whether the caller asks for the count of what "changes only" hides
      * @param float $budgetMs
      */
     #[DataProvider('shapes')]
-    public function testAnswersWithinBudget(int $days, array $chips, float $budgetMs = self::BUDGET_MS): void
-    {
+    public function testAnswersWithinBudget(
+        int $days,
+        array $chips,
+        bool $countsHidden,
+        float $budgetMs = self::BUDGET_MS
+    ): void {
         $fromMs = $days === 0 ? 0 : PerformanceJournal::NOW_MS - $days * self::DAY_MS;
         $chips = array_map(
             static fn (array $chip): array => $chip[1] === '#recent'
@@ -111,18 +128,24 @@ class SearchPerformanceTest extends TestCase
         );
         $request = (new SearchFixture())->request($fromMs, PerformanceJournal::NOW_MS, $chips, true);
         $engine = self::engine();
+        $hiddenCount = self::hiddenCount();
 
-        $engine->search($request);
+        $page = $engine->search($request);
+        if ($countsHidden) {
+            $hiddenCount->count($request, $page);
+        }
         $timings = [];
+        $hidden = null;
         for ($run = 0; $run < self::RUNS; $run++) {
             $started = hrtime(true);
             $page = $engine->search($request);
+            $hidden = $countsHidden ? $hiddenCount->count($request, $page) : null;
             $timings[] = (hrtime(true) - $started) / 1e6;
         }
         sort($timings);
         $median = $timings[intdiv(self::RUNS, 2)];
 
-        $this->report((string) $this->dataName(), $request, $median, $page);
+        $this->report((string) $this->dataName(), $request, $median, $page, $hidden);
         self::assertLessThan($budgetMs, $median, sprintf('Median %.1f ms', $median));
     }
 
@@ -230,13 +253,15 @@ class SearchPerformanceTest extends TestCase
      * @param SearchRequestInterface $request
      * @param float $medianMs
      * @param \Hryvinskyi\ActivityLog\Api\Data\Search\SearchPageInterface $page
+     * @param \Hryvinskyi\ActivityLog\Api\Data\Search\SearchCountInterface|null $hidden Null when not asked for
      * @return void
      */
     private function report(
         string $shape,
         SearchRequestInterface $request,
         float $medianMs,
-        \Hryvinskyi\ActivityLog\Api\Data\Search\SearchPageInterface $page
+        \Hryvinskyi\ActivityLog\Api\Data\Search\SearchPageInterface $page,
+        ?\Hryvinskyi\ActivityLog\Api\Data\Search\SearchCountInterface $hidden
     ): void {
         $objectManager = Bootstrap::getObjectManager();
         $criteria = $objectManager->create(CriteriaResolver::class, ['conditionPool' => self::conditionPool()]);
@@ -262,12 +287,14 @@ class SearchPerformanceTest extends TestCase
         }
 
         fwrite(STDERR, sprintf(
-            "\n[search performance] %s: median %.1f ms, %d events, total %s%s, narrowed %s\n%s\n",
+            "\n[search performance] %s: median %.1f ms, %d events, total %s%s, hidden %s%s, narrowed %s\n%s\n",
             $shape,
             $medianMs,
             count($page->getEvents()),
             $page->getTotal()?->getCount() ?? '-',
             $page->getTotal()?->isAtLeast() === true ? '+' : '',
+            $hidden?->getCount() ?? '-',
+            $hidden?->isAtLeast() === true ? '+' : '',
             $page->isNarrowed() ? 'yes' : 'no',
             implode("\n", $plan)
         ));
@@ -281,21 +308,53 @@ class SearchPerformanceTest extends TestCase
     private static function engine(): ActivitySearch
     {
         if (self::$engine === null) {
-            $objectManager = Bootstrap::getObjectManager();
-            $queryBuilder = self::queryBuilder();
-            $engine = $objectManager->create(ActivitySearch::class, [
-                'criteriaResolver' => $objectManager->create(
-                    CriteriaResolver::class,
-                    ['conditionPool' => self::conditionPool()]
-                ),
-                'queryBuilder' => $queryBuilder,
-                'counter' => $objectManager->create(SearchCounter::class, ['queryBuilder' => $queryBuilder]),
-            ]);
-            self::assertInstanceOf(ActivitySearch::class, $engine);
-            self::$engine = $engine;
+            self::build();
         }
+        self::assertInstanceOf(ActivitySearch::class, self::$engine);
 
         return self::$engine;
+    }
+
+    /**
+     * The count of what "changes only" hides, built on the engine's own resolver and counter
+     *
+     * @return HiddenActivityCount
+     */
+    private static function hiddenCount(): HiddenActivityCount
+    {
+        if (self::$hiddenCount === null) {
+            self::build();
+        }
+        self::assertInstanceOf(HiddenActivityCount::class, self::$hiddenCount);
+
+        return self::$hiddenCount;
+    }
+
+    /**
+     * Build the engine and the hidden count over one resolver, query builder and counter
+     *
+     * @return void
+     */
+    private static function build(): void
+    {
+        $objectManager = Bootstrap::getObjectManager();
+        $queryBuilder = self::queryBuilder();
+        $resolver = $objectManager->create(CriteriaResolver::class, ['conditionPool' => self::conditionPool()]);
+        $counter = $objectManager->create(SearchCounter::class, ['queryBuilder' => $queryBuilder]);
+        $engine = $objectManager->create(ActivitySearch::class, [
+            'criteriaResolver' => $resolver,
+            'queryBuilder' => $queryBuilder,
+            'counter' => $counter,
+        ]);
+        $hiddenCount = $objectManager->create(HiddenActivityCount::class, [
+            'criteriaResolver' => $resolver,
+            'counter' => $counter,
+            'changeChannels' => self::changeChannels(),
+        ]);
+        self::assertInstanceOf(ActivitySearch::class, $engine);
+        self::assertInstanceOf(HiddenActivityCount::class, $hiddenCount);
+        self::$engine = $engine;
+        self::$hiddenCount = $hiddenCount;
     }
 
     /**
@@ -306,15 +365,26 @@ class SearchPerformanceTest extends TestCase
     private static function queryBuilder(): SearchQueryBuilder
     {
         $objectManager = Bootstrap::getObjectManager();
-        $builder = $objectManager->create(SearchQueryBuilder::class, [
-            'changeChannels' => $objectManager->create(
-                ChangeChannels::class,
-                ['changeChannels' => ['change' => PerformanceJournal::CHANGE_CHANNEL]]
-            ),
-        ]);
+        $builder = $objectManager->create(SearchQueryBuilder::class, ['changeChannels' => self::changeChannels()]);
         self::assertInstanceOf(SearchQueryBuilder::class, $builder);
 
         return $builder;
+    }
+
+    /**
+     * The fixture's change channel as the one channel that records changes
+     *
+     * @return ChangeChannels
+     */
+    private static function changeChannels(): ChangeChannels
+    {
+        $channels = Bootstrap::getObjectManager()->create(
+            ChangeChannels::class,
+            ['changeChannels' => ['change' => PerformanceJournal::CHANGE_CHANNEL]]
+        );
+        self::assertInstanceOf(ChangeChannels::class, $channels);
+
+        return $channels;
     }
 
     /**

@@ -20,7 +20,8 @@ define([
         WORDING = ['placeholder', 'placeholderMore', 'removeChip', 'textKey', 'quoted', 'anywhere', 'unknownKey',
             'filterBy', 'matching', 'textGroup', 'typed', 'limit', 'tooLong', 'pickDates', 'calendarFrom',
             'calendarTo', 'fromDate', 'fromTime', 'toDate', 'toTime', 'filtersOne', 'filtersMany', 'overallOne',
-            'overallMany'];
+            'overallMany', 'overallActivityOne', 'overallActivityMany', 'changesForced', 'hiddenOne', 'hiddenMany',
+            'showHidden'];
 
     /**
      * @param {string} message
@@ -172,8 +173,8 @@ define([
      *
      * @param {*} raw The decoded JSON the page printed
      * @returns {Object} {searchUrl, suggestUrl, preferenceUrl, formKey, timeZone, locale, serverNowMs, timeoutMs,
-     *     keys, channels, changeChannels, preferences: {view, changesOnly}, examples, grid: {provider, paging,
-     *     selections, exportButton, exportOption, param}, wording}
+     *     keys, channels, changeChannels, noChangeKeys, preferences: {view, changesOnly}, examples,
+     *     grid: {provider, paging, selections, exportButton, exportOption, param}, wording}
      * @throws {PageConfigError}
      * @throws {request.SearchShapeError} On malformed keys
      */
@@ -201,6 +202,9 @@ define([
             channels: channels(raw.channels),
             changeChannels: list(raw.changeChannels, 'the change channels').map(function (code) {
                 return text(code, 'a change channel');
+            }),
+            noChangeKeys: list(raw.noChangeKeys, 'the keys whose matches record no changes').map(function (key) {
+                return text(key, 'a key whose matches record no changes');
             }),
             preferences: {view: preferences.view, changesOnly: preferences.changesOnly},
             examples: list(raw.examples, 'the examples').map(example),

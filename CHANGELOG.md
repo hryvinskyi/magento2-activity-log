@@ -5,6 +5,46 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-16
+
+### Changed
+- "Changes only" is the admin's choice, overridden while a filter of the search asks for activities without changes:
+  the switch is then unchecked and disabled, and its label says why. The rule holds however the filter arrived — typed
+  in the bar, applied from the Filters panel, opened from a link or an example, or asked for by another part of the
+  page — and the admin's choice applies again once the filter is removed. Before, a link or a filter another part of
+  the page asked for switched it off for good, and a typed filter left it on.
+- The summary line beside the search options calls the matches "activities" rather than "changes" while "Changes
+  only" is not in effect.
+- The timeline's "no match" state ("No events match in …", "5 matching events are outside the selected range") speaks
+  of events rather than changes while "Changes only" is not in effect, as its head line already did. The timeline's
+  wording gains `noResultsEventsTitle`, `outsideEventOne` and `outsideEventMany`.
+
+### Added
+- The search page says how many activities "Changes only" hides from the search ("2,929 activities without changes
+  are hidden", "10,000+" past the bound), with a "Show them" button that switches it off. The count is asked in the
+  grid view too, where the page now reads the first page of a search without filters while the switch is on.
+- `Api\Search\HiddenActivityCountInterface` (`@api`): the count of what "changes only" hides from the first page of a
+  search, `count(SearchRequestInterface, SearchPageInterface)`. It is given the page the search answered for the same
+  request, and without filters, over a range that has ended by the server's time, takes the changes in the range from
+  that page's exact total instead of counting them a second time; a range that ends later has its changes counted
+  again. The search endpoint answers with it in a new field, `hidden` (`{count, atLeast}` or `null`), counted
+  only when the request asks with the query parameter `hidden=1`; without it the field is `null`. The browser's
+  `search/request` `toQuery()` adds the parameter for a search with `countHidden: true`, the timeline asks for it on
+  the first page of each search when mounted with the option `countHidden: true`, and `parsePage()` reads a body
+  without the field as `null`. The search page asks; the other pages that call the endpoint do not, and pay for no
+  count.
+- `Api\Search\RestrictedSearchKeyInterface` (`@api`): a search key offered only to an admin whose role holds an ACL
+  resource. `Model\Search\KeyDescription\KeyDescription` implements it through a new last constructor argument,
+  `aclResource` (empty by default: offered to every role that may view the journal). The new
+  `Model\Search\OfferedKeyDescriptions` reads `Model\Search\KeyDescriptionPool` and leaves out a key whose resource
+  the admin lacks; the search bar's key list (`activity/suggest`), with the key's suggested values, and the Filters
+  panel read their keys from it, so they do not offer that key. `Model\Search\KeyDescriptionPool` is unchanged: its
+  constructor and `all()` list every description, whatever the admin's role.
+- `Model\Search\NoChangeKeys` (`@api`, `di.xml` argument `keys`): the search keys whose matches record no changes.
+  The journal lists `request`; the search page prints the list as `noChangeKeys` in its script config.
+- `Model\Search\Example\ConfiguredExample` (`@api`): an example search declared in `di.xml` (title, filters, range
+  preset), for the `examples` of `Model\Search\ExamplePool`.
+
 ## [1.5.0] - 2026-12-10
 
 ### Changed

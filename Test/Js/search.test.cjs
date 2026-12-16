@@ -211,12 +211,13 @@ test('suggest: flattening for the arrow keys, and choosing an item', () => {
     assert.equal(suggest.choose({kind: 'typed', key: 'by', value: 'x'.repeat(300)}, keys).result.error, 'tooLong');
 });
 
-test('request: the query string carries range, chips, changes only, cursor and limit', () => {
+test('request: the query string carries range, chips, changes only, the ask for the hidden count, cursor and limit', () => {
     const request = load('search/request');
     const query = request.toQuery({
         range: {from: 1000, to: 2000},
         chips: [{key: 'by', value: 'john'}, {key: 'setting', value: 'a/b:c'}],
         changesOnly: true,
+        countHidden: true,
         cursor: 'abc~-_',
         limit: 50
     });
@@ -226,11 +227,13 @@ test('request: the query string carries range, chips, changes only, cursor and l
     assert.equal(params.get('to'), '2000');
     assert.deepEqual(params.getAll('c[]'), ['by:john', 'setting:a/b:c']);
     assert.equal(params.get('changes'), '1');
+    assert.equal(params.get('hidden'), '1', 'a search that asks for what "Changes only" hides says so');
     assert.equal(params.get('cursor'), 'abc~-_');
     assert.equal(params.get('limit'), '50');
 
     const first = new URLSearchParams(request.toQuery({range: {from: 0, to: 0}, chips: [], changesOnly: false, cursor: null}));
     assert.equal(first.get('changes'), '0');
+    assert.equal(first.has('hidden'), false, 'a search that does not ask leaves the count out');
     assert.equal(first.has('cursor'), false);
     assert.equal(first.has('limit'), false);
 
@@ -332,6 +335,10 @@ test('request: a result page in the server shape is copied into the page shape',
     assert.equal(page.nextCursor, 'MTc5MjY3MTkxMjM4MC4yMjA5MDAuYWJj');
     assert.deepEqual(plain(page.overall), {count: 10000, atLeast: true});
     assert.equal(page.outside, null);
+    assert.equal(page.hidden, null, 'a body without a count of hidden activities reads as nothing hidden');
+    assert.equal(request.parsePage(Object.assign(pageBody(), {hidden: null})).hidden, null);
+    assert.deepEqual(plain(request.parsePage(Object.assign(pageBody(), {hidden: {count: 2929, atLeast: false}})).hidden),
+        {count: 2929, atLeast: false}, 'what "Changes only" hides is copied as a bounded count');
 
     const unknownField = pageBody();
     unknownField.events[0].extra = '<script>';
@@ -359,6 +366,7 @@ test('request: a result page of any other shape is refused', () => {
         (body) => { body.nextCursor = ''; },
         (body) => { body.total = {count: 1}; },
         (body) => { body.journalEmpty = 'no'; },
+        (body) => { body.hidden = 'many'; },
         (body) => { body.events = {}; }
     ];
 

@@ -9,6 +9,13 @@ declare(strict_types=1);
 
 namespace Hryvinskyi\ActivityLog\Test\Integration\Controller;
 
+use Hryvinskyi\ActivityLog\Api\Search\ActivitySearchInterface;
+use Hryvinskyi\ActivityLog\Api\Search\HiddenActivityCountInterface;
+use Hryvinskyi\ActivityLog\Model\Search\ActivitySearch;
+use Hryvinskyi\ActivityLog\Model\Search\ChangeChannels;
+use Hryvinskyi\ActivityLog\Model\Search\HiddenActivityCount;
+use Hryvinskyi\ActivityLog\Model\Search\Query\SearchQueryBuilder;
+use Hryvinskyi\ActivityLog\Model\Search\SearchCounter;
 use Hryvinskyi\ActivityLog\Test\Integration\Model\Search\Fixture\SearchFixture;
 use Magento\TestFramework\Fixture\DbIsolation;
 use Magento\TestFramework\TestCase\AbstractBackendController;
@@ -144,6 +151,63 @@ class ActivitySearchEndpointTest extends AbstractBackendController
     }
 
     /**
+     * @return array<string, array{array<string, string>, array{count: int, atLeast: bool}|null}>
+     */
+    public static function hiddenCountAsked(): array
+    {
+        return [
+            'asked for' => [['hidden' => '1'], ['count' => 2, 'atLeast' => false]],
+            'not asked for' => [[], null],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $ask
+     * @param array{count: int, atLeast: bool}|null $hidden
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('hiddenCountAsked')]
+    public function testTheFirstPageOfChangesOnlySaysHowManyActivitiesWithoutChangesItHidesWhenAskedTo(
+        array $ask,
+        ?array $hidden
+    ): void {
+        $fixture = new SearchFixture();
+        $fixture->clear();
+        $fixture->insert(self::NOW_MS - 3000, ['channel' => 'zz_endpoint_change']);
+        $fixture->insert(self::NOW_MS - 2000, ['channel' => 'zz_endpoint_plain']);
+        $fixture->insert(self::NOW_MS - 1000, ['channel' => 'zz_endpoint_plain']);
+
+        $diConfig = $this->_objectManager->get(\Magento\Framework\ObjectManager\ConfigInterface::class);
+        self::assertInstanceOf(\Magento\Framework\ObjectManager\ConfigInterface::class, $diConfig);
+        $arguments = $diConfig->getArguments(ChangeChannels::class);
+        $original = is_array($arguments) && is_array($arguments['changeChannels'] ?? null)
+            ? $arguments['changeChannels']
+            : [];
+        $this->_objectManager->configure([ChangeChannels::class => ['arguments' => [
+            'changeChannels' => ['zz_endpoint_change' => 'zz_endpoint_change'],
+        ]]]);
+        $this->forgetChangeChannels();
+
+        try {
+            $this->httpRequest()->setMethod('GET')->setParams([
+                'from' => '0',
+                'to' => (string) self::NOW_MS,
+                'changes' => '1',
+                'limit' => '50',
+            ] + $ask);
+            $this->dispatch($this->uri);
+            $page = $this->json(200);
+        } finally {
+            $this->_objectManager->configure([
+                ChangeChannels::class => ['arguments' => ['changeChannels' => $original]],
+            ]);
+            $this->forgetChangeChannels();
+        }
+
+        self::assertArrayHasKey('hidden', $page, 'The answer always carries the field');
+        self::assertSame($hidden, $page['hidden']);
+    }
+
+    /**
      * @return array<string, array{array<string, mixed>}>
      */
     public static function refused(): array
@@ -167,6 +231,27 @@ class ActivitySearchEndpointTest extends AbstractBackendController
         $body = $this->json(400);
         self::assertIsString($body['error'] ?? null);
         self::assertNotSame('', $body['error']);
+    }
+
+    /**
+     * Drop the shared services that hold the change channels, so the next request reads them again
+     *
+     * @return void
+     */
+    private function forgetChangeChannels(): void
+    {
+        $holders = [
+            ChangeChannels::class,
+            SearchQueryBuilder::class,
+            SearchCounter::class,
+            ActivitySearch::class,
+            ActivitySearchInterface::class,
+            HiddenActivityCount::class,
+            HiddenActivityCountInterface::class,
+        ];
+        foreach ($holders as $holder) {
+            $this->_objectManager->removeSharedInstance($holder);
+        }
     }
 
     /**

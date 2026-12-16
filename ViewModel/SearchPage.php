@@ -17,7 +17,8 @@ use Hryvinskyi\ActivityLog\Api\Search\SearchExampleInterface;
 use Hryvinskyi\ActivityLog\Model\Channel\ChannelPresenter;
 use Hryvinskyi\ActivityLog\Model\Search\ChangeChannels;
 use Hryvinskyi\ActivityLog\Model\Search\ExamplePool;
-use Hryvinskyi\ActivityLog\Model\Search\KeyDescriptionPool;
+use Hryvinskyi\ActivityLog\Model\Search\NoChangeKeys;
+use Hryvinskyi\ActivityLog\Model\Search\OfferedKeyDescriptions;
 use Hryvinskyi\ActivityLog\Model\Search\Preference\ResultView;
 use Hryvinskyi\ActivityLog\Model\Search\Preference\SearchPreferenceStorageInterface;
 use Hryvinskyi\ActivityLog\Model\Search\SuggestionsPresenter;
@@ -35,10 +36,12 @@ use Magento\Framework\View\Element\Block\ArgumentInterface;
  *
  * The config carries the endpoints (built with the URL builder, so they hold the admin secret key; the script only
  * appends a query string), the form key, the store's timezone and the admin's locale, the server's time to measure
- * the browser clock against, the search keys, the channels and which of them record changes, the admin user's view
- * choices, the contributed example searches, the names of the grid's components and the page's wording.
+ * the browser clock against, the search keys, the channels and which of them record changes, the keys whose matches
+ * record no changes, the admin user's view choices, the contributed example searches, the names of the grid's
+ * components and the page's wording.
  *
  * "Changes only" exists only while some channel records changes; without one the page neither offers nor applies it.
+ * While a filter of the search needs activities without changes, the script switches it off and locks it.
  * The filters panel has a control for each search key its description puts there.
  */
 class SearchPage implements ArgumentInterface
@@ -74,10 +77,11 @@ class SearchPage implements ArgumentInterface
     private ?array $preferences = null;
 
     /**
-     * @param KeyDescriptionPool $keyDescriptionPool
+     * @param OfferedKeyDescriptions $offeredKeyDescriptions
      * @param SuggestionsPresenter $suggestionsPresenter
      * @param ExamplePool $examplePool
      * @param ChangeChannels $changeChannels
+     * @param NoChangeKeys $noChangeKeys
      * @param ChannelPresenter $channelPresenter
      * @param SearchPreferenceStorageInterface $preferenceStorage
      * @param MillisecondClockInterface $clock
@@ -88,10 +92,11 @@ class SearchPage implements ArgumentInterface
      * @param JsonHexTag $jsonHexTag
      */
     public function __construct(
-        private readonly KeyDescriptionPool $keyDescriptionPool,
+        private readonly OfferedKeyDescriptions $offeredKeyDescriptions,
         private readonly SuggestionsPresenter $suggestionsPresenter,
         private readonly ExamplePool $examplePool,
         private readonly ChangeChannels $changeChannels,
+        private readonly NoChangeKeys $noChangeKeys,
         private readonly ChannelPresenter $channelPresenter,
         private readonly SearchPreferenceStorageInterface $preferenceStorage,
         private readonly MillisecondClockInterface $clock,
@@ -181,7 +186,7 @@ class SearchPage implements ArgumentInterface
     public function filterControls(): array
     {
         $controls = [];
-        foreach ($this->keyDescriptionPool->all() as $description) {
+        foreach ($this->offeredKeyDescriptions->all() as $description) {
             if (!$description->isInPanel()) {
                 continue;
             }
@@ -229,7 +234,7 @@ class SearchPage implements ArgumentInterface
     public function placeholder(): string
     {
         $keys = [];
-        $descriptions = $this->keyDescriptionPool->all();
+        $descriptions = $this->offeredKeyDescriptions->all();
         foreach (self::PLACEHOLDER_GROUPS as $group) {
             foreach ($descriptions as $description) {
                 if ($description->getGroup() === $group) {
@@ -275,6 +280,7 @@ class SearchPage implements ArgumentInterface
             'keys' => $this->suggestionsPresenter->keys(),
             'channels' => $this->channelPresenter->present(),
             'changeChannels' => $this->changeChannels->codes(),
+            'noChangeKeys' => $this->noChangeKeys->keys(),
             'preferences' => ['view' => $preferences['view']->value, 'changesOnly' => $preferences['changesOnly']],
             'examples' => $this->examples(),
             'grid' => [
@@ -382,6 +388,12 @@ class SearchPage implements ArgumentInterface
             'filtersMany' => __('%1 filters'),
             'overallOne' => __('%1 matching change overall, %2 in range'),
             'overallMany' => __('%1 matching changes overall, %2 in range'),
+            'overallActivityOne' => __('%1 matching activity overall, %2 in range'),
+            'overallActivityMany' => __('%1 matching activities overall, %2 in range'),
+            'changesForced' => __('Off while a filter asks for activities without changes'),
+            'hiddenOne' => __('%1 activity without changes is hidden'),
+            'hiddenMany' => __('%1 activities without changes are hidden'),
+            'showHidden' => __('Show them'),
         ];
         $wording = array_map(
             static fn (Phrase|string $phrase): string => (string) $phrase,

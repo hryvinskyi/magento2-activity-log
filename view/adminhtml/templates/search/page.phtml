@@ -174,13 +174,18 @@ $opensGrid = $page->opensGrid();
         </div>
         <div class="activity-search__switches">
             <?php if ($page->offersChangesOnly()): ?>
-                <label class="activity-search__changes">
+                <label class="activity-search__changes" data-role="changes-label">
                     <input type="checkbox" data-role="changes-only" <?= $page->changesOnly() ? 'checked' : '' ?>>
                     <?= $escaper->escapeHtml(__('Changes only')) ?>
                     <span class="activity-search__muted">
                         <?= $escaper->escapeHtml(__('(hide requests without a diff)')) ?>
                     </span>
                 </label>
+                <span class="activity-search__hidden" data-role="changes-hidden" aria-live="polite" hidden>
+                    <span data-role="changes-hidden-text"></span>
+                    <button type="button" class="activity-search__link-button activity-search__show-hidden"
+                            data-role="show-hidden"></button>
+                </span>
             <?php endif; ?>
             <div class="activity-search__views" role="group" aria-label="<?= $escaper->escapeHtmlAttr(__('View')) ?>">
                 <button type="button" class="activity-search__view" data-role="view" data-view="timeline"

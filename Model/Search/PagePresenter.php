@@ -17,7 +17,8 @@ use Hryvinskyi\ActivityLog\Api\Data\Search\SearchPageInterface;
  * A result page as the JSON the search page reads
  *
  * Counts are {count, atLeast}; times are ms since the epoch for the browser to format in the store's timezone; the
- * next page position is an opaque token to send back as "cursor".
+ * next page position is an opaque token to send back as "cursor". "hidden" is always present: the count of what
+ * "changes only" hides, or null when nothing is counted.
  */
 class PagePresenter
 {
@@ -35,9 +36,10 @@ class PagePresenter
      * The page as plain data
      *
      * @param SearchPageInterface $page
+     * @param SearchCountInterface|null $hidden What "changes only" hides from the page's search, null when not counted
      * @return array<string, mixed>
      */
-    public function present(SearchPageInterface $page): array
+    public function present(SearchPageInterface $page, ?SearchCountInterface $hidden = null): array
     {
         $nextCursor = $page->getNextCursor();
 
@@ -53,6 +55,7 @@ class PagePresenter
             'latestOutsideMs' => $page->getLatestOutsideMs(),
             'overall' => $this->count($page->getOverall()),
             'journalEmpty' => $page->isJournalEmpty(),
+            'hidden' => $this->count($hidden),
         ];
     }
 

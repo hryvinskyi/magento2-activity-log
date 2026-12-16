@@ -21,6 +21,9 @@ const WORDS = {
     atLeast: '%1+', showingOf: 'Showing %1 of %2', changeOne: 'change', changeMany: 'changes', events: 'events',
     outsideOne: '%1 matching change is outside the selected range. The latest is from %2.',
     outsideMany: '%1 matching changes are outside the selected range. The latest is from %2.',
+    outsideEventOne: '%1 matching event is outside the selected range. The latest is from %2.',
+    outsideEventMany: '%1 matching events are outside the selected range. The latest is from %2.',
+    noResultsTitle: 'No changes match in %1', noResultsEventsTitle: 'No events match in %1',
     noMatch: 'Nothing matches all of these filters.', nothingInRange: 'Nothing was recorded in this range.',
     narrow: 'Only the newest %1 were searched.', loadMore: 'Load %1 more', loadedOf: 'Loaded %1 of %2',
     dayEventsOne: '%1 event', dayEventsMany: '%1 events'
@@ -115,6 +118,7 @@ test('results: no match in the range names the matches outside it and offers the
 
     assert.deepEqual(plain(results.noResults(search({chips: [{key: 'by', value: 'john'}]}), outside, WORDS,
         formatNumber, at, wider)), {
+        title: 'No changes match in %1',
         hint: '3 matching changes are outside the selected range. The latest is from at ' + latest + '.',
         widen: true,
         removeLast: true,
@@ -126,10 +130,25 @@ test('results: no match in the range names the matches outside it and offers the
         formatNumber, at, wider).hint,
     '10,000+ matching changes are outside the selected range. The latest is from at 5.');
     assert.deepEqual(plain(results.noResults(search(), {outside: null, latestOutsideMs: null}, WORDS, formatNumber,
-        at, wider)), {hint: 'Nothing was recorded in this range.', widen: false, removeLast: false, clearAll: false});
+        at, wider)), {title: 'No changes match in %1', hint: 'Nothing was recorded in this range.', widen: false,
+        removeLast: false, clearAll: false});
     assert.deepEqual(plain(results.noResults(search({chips: [{key: 'text', value: 'x'}]}),
         {outside: {count: 0, atLeast: false}, latestOutsideMs: null}, WORDS, formatNumber, at, wider)),
-    {hint: 'Nothing matches all of these filters.', widen: false, removeLast: true, clearAll: true});
+    {title: 'No changes match in %1', hint: 'Nothing matches all of these filters.', widen: false, removeLast: true,
+        clearAll: true});
+});
+
+test('results: with "Changes only" off, no match names the events it looked for, not changes', () => {
+    const results = load('timeline/results');
+    const at = (ms) => 'at ' + ms;
+    const every = search({changesOnly: false, chips: [{key: 'channel', value: 'zz_one'}]});
+
+    const many = results.noResults(every, {outside: {count: 5, atLeast: false}, latestOutsideMs: 7}, WORDS,
+        formatNumber, at, null);
+    assert.equal(many.title, 'No events match in %1');
+    assert.equal(many.hint, '5 matching events are outside the selected range. The latest is from at 7.');
+    assert.equal(results.noResults(every, {outside: {count: 1, atLeast: false}, latestOutsideMs: 7}, WORDS,
+        formatNumber, at, null).hint, '1 matching event is outside the selected range. The latest is from at 7.');
 });
 
 test('results: widening is offered only when the last 30 days would show the latest match outside the range', () => {
@@ -207,16 +226,16 @@ test('page state: a filter asked for alone replaces the chips and keeps the rang
     const before = {
         chips: [{key: 'by', value: 'john'}, {key: 'text', value: 'price'}],
         range: {preset: '30d', from: 1, to: 2},
-        changesOnly: true,
+        changesOnlyChoice: true,
         view: 'timeline'
     };
-    const context = {keys: ['by', 'request', 'text'], changeChannels: ['records'], channels: {}};
+    const context = {keys: ['by', 'request', 'text'], noChangeKeys: ['request'], changeChannels: ['records'],
+        channels: {}};
 
     const alone = state.withCriterion(before, {key: 'request', value: 'c7a1e9', alone: true}, context);
     assert.equal(alone.ok, true);
     assert.deepEqual(plain(alone.state.chips), [{key: 'request', value: 'c7a1e9'}]);
     assert.deepEqual(plain(alone.state.range), {preset: '30d', from: 1, to: 2});
-    assert.equal(alone.state.changesOnly, false, 'a whole request includes activities without changes');
 
     const added = state.withCriterion(before, {key: 'by', value: 'jane'}, context);
     assert.deepEqual(plain(added.state.chips), [{key: 'by', value: 'john'}, {key: 'text', value: 'price'},

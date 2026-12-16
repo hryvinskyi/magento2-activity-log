@@ -173,6 +173,9 @@ class TimelineAssets implements ArgumentInterface
             'noResultsTitle' => __('No changes match in %1'),
             'outsideOne' => __('%1 matching change is outside the selected range. The latest is from %2.'),
             'outsideMany' => __('%1 matching changes are outside the selected range. The latest is from %2.'),
+            'noResultsEventsTitle' => __('No events match in %1'),
+            'outsideEventOne' => __('%1 matching event is outside the selected range. The latest is from %2.'),
+            'outsideEventMany' => __('%1 matching events are outside the selected range. The latest is from %2.'),
             'noMatch' => __(
                 'Nothing in the log matches all of these filters. Remove one, or check the spelling of a value.'
             ),

@@ -15,18 +15,19 @@ use Hryvinskyi\ActivityLog\Api\Search\SearchKeyDescriptionInterface;
 /**
  * What the search bar needs to suggest as the JSON the search page reads once
  *
- * "keys" lists every key with its translated label and hint, the code of the suggestion group its values are offered
- * in, and whether its value names fields, in filters-panel order; "lists" holds each key's suggested values as
- * {value, label, hint, count}, count being null for a list that is not counted.
+ * "keys" lists every key the admin may be offered with its translated label and hint, the code of the suggestion
+ * group its values are offered in, and whether its value names fields, in filters-panel order; "lists" holds each
+ * offered key's suggested values as {value, label, hint, count}, count being null for a list that is not counted. The
+ * values of a key the admin is not offered are not sent either.
  */
 class SuggestionsPresenter
 {
     /**
-     * @param KeyDescriptionPool $keyDescriptionPool
+     * @param OfferedKeyDescriptions $offeredKeyDescriptions
      * @param SuggestionPool $suggestionPool
      */
     public function __construct(
-        private readonly KeyDescriptionPool $keyDescriptionPool,
+        private readonly OfferedKeyDescriptions $offeredKeyDescriptions,
         private readonly SuggestionPool $suggestionPool
     ) {
     }
@@ -41,8 +42,13 @@ class SuggestionsPresenter
      */
     public function present(): array
     {
+        $keys = $this->keys();
+        $offered = array_flip(array_column($keys, 'key'));
         $lists = [];
         foreach ($this->suggestionPool->lists() as $key => $suggestions) {
+            if (!isset($offered[$key])) {
+                continue;
+            }
             $lists[$key] = array_map(
                 static fn (SuggestionInterface $suggestion): array => [
                     'value' => $suggestion->getValue(),
@@ -54,11 +60,11 @@ class SuggestionsPresenter
             );
         }
 
-        return ['keys' => $this->keys(), 'lists' => $lists];
+        return ['keys' => $keys, 'lists' => $lists];
     }
 
     /**
-     * Every key as the search page reads it, in filters-panel order
+     * Every key the admin may be offered, as the search page reads it, in filters-panel order
      *
      * Each with its translated label and hint, its suggestion group and whether its value names fields.
      *
@@ -74,7 +80,7 @@ class SuggestionsPresenter
                 'group' => $description->getGroup()->value,
                 'matchesFieldNames' => $description->matchesFieldNames(),
             ],
-            $this->keyDescriptionPool->all()
+            $this->offeredKeyDescriptions->all()
         );
     }
 }

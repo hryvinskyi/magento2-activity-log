@@ -12,6 +12,7 @@ namespace Hryvinskyi\ActivityLog\Model\Search\KeyDescription;
 use Hryvinskyi\ActivityLog\Api\Data\Search\SearchCriterionInterface;
 use Hryvinskyi\ActivityLog\Api\Data\Search\SearchKeyControl;
 use Hryvinskyi\ActivityLog\Api\Data\Search\SearchKeyGroup;
+use Hryvinskyi\ActivityLog\Api\Search\RestrictedSearchKeyInterface;
 use Hryvinskyi\ActivityLog\Api\Search\SearchKeyDescriptionInterface;
 use Magento\Framework\Data\OptionSourceInterface;
 
@@ -20,11 +21,13 @@ use Magento\Framework\Data\OptionSourceInterface;
  * option source when the control is a select, the suggestion group is one of SearchKeyGroup's codes ("other" unless
  * given)
  *
- * Modules that serve keys declare their descriptions as virtual types of this class.
+ * Modules that serve keys declare their descriptions as virtual types of this class. A description that names an ACL
+ * resource (aclResource) is offered only to an admin whose role holds it; without one the key is offered to every role
+ * that may view the journal.
  *
  * @api
  */
-class KeyDescription implements SearchKeyDescriptionInterface
+class KeyDescription implements SearchKeyDescriptionInterface, RestrictedSearchKeyInterface
 {
     /**
      * @var SearchKeyControl
@@ -54,6 +57,7 @@ class KeyDescription implements SearchKeyDescriptionInterface
      * @param array<string,string> $optionTargets The key each option of the select stands for, by option value
      * @param string $companionLabel Name of the text box beside the select; empty for none
      * @param string $companionHint What that text box takes
+     * @param string $aclResource The ACL resource an admin's role must hold to be offered the key; empty for none
      * @throws \InvalidArgumentException When the key, the control or the group is malformed, a select has no
      *     options, or a companion box or option targets are set for a key that cannot have them
      */
@@ -69,7 +73,8 @@ class KeyDescription implements SearchKeyDescriptionInterface
         private readonly bool $inPanel = true,
         array $optionTargets = [],
         private readonly string $companionLabel = '',
-        private readonly string $companionHint = ''
+        private readonly string $companionHint = '',
+        private readonly string $aclResource = ''
     ) {
         if (preg_match(SearchCriterionInterface::KEY_PATTERN, $key) !== 1) {
             throw new \InvalidArgumentException(sprintf('Malformed search key "%s".', $key));
@@ -207,5 +212,13 @@ class KeyDescription implements SearchKeyDescriptionInterface
     public function getCompanionHint(): string
     {
         return $this->companionHint;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function getAclResource(): string
+    {
+        return $this->aclResource;
     }
 }

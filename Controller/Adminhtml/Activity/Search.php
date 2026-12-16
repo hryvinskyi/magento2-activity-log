@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Hryvinskyi\ActivityLog\Controller\Adminhtml\Activity;
 
 use Hryvinskyi\ActivityLog\Api\Search\ActivitySearchInterface;
+use Hryvinskyi\ActivityLog\Api\Search\HiddenActivityCountInterface;
 use Hryvinskyi\ActivityLog\Model\Search\InvalidSearchRequestException;
 use Hryvinskyi\ActivityLog\Model\Search\PagePresenter;
 use Hryvinskyi\ActivityLog\Model\Search\RequestParser;
@@ -21,22 +22,33 @@ use Magento\Framework\Controller\ResultFactory;
 
 /**
  * One page of journal search results as JSON; a malformed request is answered 400 with the reason
+ *
+ * The answer's "hidden" says how many activities "changes only" hides from a first page, counted only when the request
+ * asks for it with "hidden=1"; otherwise it is null, as it is when there is nothing to count.
  */
 class Search extends Action implements HttpGetActionInterface
 {
     public const ADMIN_RESOURCE = 'Hryvinskyi_ActivityLog::view';
 
     /**
+     * The query parameter that asks for the count of what "changes only" hides, and the value that asks
+     */
+    private const COUNT_HIDDEN_PARAM = 'hidden';
+    private const ASKED = '1';
+
+    /**
      * @param Context $context
      * @param RequestParser $requestParser
      * @param ActivitySearchInterface $activitySearch
      * @param PagePresenter $pagePresenter
+     * @param HiddenActivityCountInterface $hiddenActivityCount
      */
     public function __construct(
         Context $context,
         private readonly RequestParser $requestParser,
         private readonly ActivitySearchInterface $activitySearch,
-        private readonly PagePresenter $pagePresenter
+        private readonly PagePresenter $pagePresenter,
+        private readonly HiddenActivityCountInterface $hiddenActivityCount
     ) {
         parent::__construct($context);
     }
@@ -58,6 +70,13 @@ class Search extends Action implements HttpGetActionInterface
             return $result->setData(['error' => $invalid->getReason()]);
         }
 
-        return $result->setData($this->pagePresenter->present($this->activitySearch->search($request)));
+        $page = $this->activitySearch->search($request);
+
+        return $result->setData($this->pagePresenter->present(
+            $page,
+            $this->getRequest()->getParam(self::COUNT_HIDDEN_PARAM) === self::ASKED
+                ? $this->hiddenActivityCount->count($request, $page)
+                : null
+        ));
     }
 }

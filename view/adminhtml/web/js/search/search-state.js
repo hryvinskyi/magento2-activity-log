@@ -9,9 +9,17 @@
  * in — the link's query string and the grid's search parameter.
  *
  * A page opened from a link takes its chips and range from the link (see grammar.fromUrl and range.fromToken), the
- * rest from the admin user's choices. "Changes only" starts off whatever the choice when the link asks for something
- * only other activities have: a request's activities ("request") or a channel that records no changes. The admin's
- * menu links "?channel=admin" and "?channel=entity" therefore open on what they name.
+ * rest from the admin user's choices.
+ *
+ * The state holds the admin's choice of "Changes only"; the switch in effect is that choice while some channel records
+ * changes and no chip needs every activity — a chip of a key whose matches record no changes (the page's
+ * noChangeKeys, such as "request"), or a channel chip that names no channel recording changes. While such a chip is
+ * there the switch is off and locked; once it is gone the admin's choice holds again. A chip that arrives by typing,
+ * the filters panel, an example, a link or a filter another part of the page asks for obeys the same rule, because
+ * every request is made from the snapshot, which carries the switch in effect and never the choice.
+ *
+ * Every function that needs to know about the page takes one context: {keys, noChangeKeys, changeChannels,
+ * channels}.
  *
  * Every request is made with the range brought up to date first (range.refresh), so a page left open still asks for
  * "the last hour" of now. Pure: the clock's reading and the store's timezone are passed in.
@@ -22,8 +30,7 @@ define([
 ], function (grammar, range) {
     'use strict';
 
-    var REQUEST_KEY = 'request',
-        CHANNEL_KEY = 'channel',
+    var CHANNEL_KEY = 'channel',
         VIEWS = Object.freeze(['timeline', 'grid']);
 
     /**
@@ -53,43 +60,58 @@ define([
     }
 
     /**
-     * Whether the chips ask for activities "Changes only" would hide: those of one request, or of a channel that
-     * records no changes
+     * Whether the chips ask for activities "Changes only" would hide: a key whose matches record no changes, or a
+     * channel that records none
      *
      * @param {Array<{key: string, value: string}>} chips
-     * @param {Array<string>} changeChannels
-     * @param {Object<string, {label: string}>} channels
+     * @param {{noChangeKeys: Array<string>, changeChannels: Array<string>,
+     *     channels: Object<string, {label: string}>}} context
      * @returns {boolean}
      */
-    function needsAllActivity(chips, changeChannels, channels) {
+    function needsAllActivity(chips, context) {
         return chips.some(function (chip) {
-            return chip.key === REQUEST_KEY
-                || (chip.key === CHANNEL_KEY && !namesChangeChannel(chip.value, changeChannels, channels));
+            return context.noChangeKeys.indexOf(chip.key) !== -1
+                || (chip.key === CHANNEL_KEY
+                    && !namesChangeChannel(chip.value, context.changeChannels, context.channels));
         });
     }
 
     /**
-     * The search a page opens with
+     * "Changes only" as the page draws it: offered while some channel records changes; checked while it is in
+     * effect; forced off while the admin chose it but the chips need every activity
+     *
+     * @param {{chips: Array<{key: string, value: string}>, changesOnlyChoice: boolean}} state
+     * @param {{noChangeKeys: Array<string>, changeChannels: Array<string>, channels: Object}} context
+     * @returns {{offered: boolean, checked: boolean, forced: boolean}}
+     */
+    function changesSwitch(state, context) {
+        var offered = context.changeChannels.length > 0,
+            chosen = offered && state.changesOnlyChoice === true,
+            forced = chosen && needsAllActivity(state.chips, context);
+
+        return Object.freeze({offered: offered, checked: chosen && !forced, forced: forced});
+    }
+
+    /**
+     * The search a page opens with; the admin's saved "Changes only" is the choice, whatever the link asks for
      *
      * @param {{search: string, keys: Array<string>, nowMs: number, zone: Object,
-     *     preferences: {view: string, changesOnly: boolean}, changeChannels: Array<string>,
-     *     channels: Object<string, {label: string}>}} input search is the link's query string
+     *     preferences: {view: string, changesOnly: boolean}}} input search is the link's query string
      * @returns {{chips: Array<{key: string, value: string}>, range: {preset: string, from: number, to: number},
-     *     changesOnly: boolean, view: string, dropped: number}} dropped counts link parameters that were not used
+     *     changesOnlyChoice: boolean, view: string, dropped: number}} dropped counts link parameters that were not
+     *     used
      */
     function initial(input) {
         var link = grammar.fromUrl(input.search, input.keys),
             fromLink = link.rangeToken === null ? null : range.fromToken(link.rangeToken, input.nowMs, input.zone),
             opened = fromLink !== null && fromLink.ok
                 ? fromLink.range
-                : range.preset(range.DEFAULT_PRESET, input.nowMs, input.zone).range,
-            offered = input.changeChannels.length > 0;
+                : range.preset(range.DEFAULT_PRESET, input.nowMs, input.zone).range;
 
         return {
             chips: link.chips,
             range: opened,
-            changesOnly: offered && input.preferences.changesOnly
-                && !needsAllActivity(link.chips, input.changeChannels, input.channels),
+            changesOnlyChoice: input.preferences.changesOnly === true,
             view: VIEWS.indexOf(input.preferences.view) === -1 ? VIEWS[0] : input.preferences.view,
             dropped: link.dropped + (fromLink !== null && !fromLink.ok ? 1 : 0)
         };
@@ -108,13 +130,11 @@ define([
      * The search after a part of the page asked for a filter: one more (a grid cell's actor, channel or request), or
      * that filter alone (a timeline item's actor or request: everything that actor did, the whole request)
      *
-     * The filter obeys the grammar as typed text does; the range stays. One that only other activities have
-     * switches "Changes only" off, as following a request does; the admin's own choice of the switch is left as it
-     * was.
+     * The filter obeys the grammar as typed text does; the range and the admin's choice of "Changes only" stay.
      *
      * @param {Object} state
      * @param {{key: string, value: string, alone: (boolean|undefined)}} criterion alone replaces the chips
-     * @param {{keys: Array<string>, changeChannels: Array<string>, channels: Object}} context
+     * @param {{keys: Array<string>}} context
      * @returns {{ok: boolean, state: Object, error: ?string}} errors as grammar.parse and grammar.add give them
      */
     function withCriterion(state, criterion, context) {
@@ -127,11 +147,7 @@ define([
 
         return {
             ok: true,
-            state: update(state, {
-                chips: added.chips,
-                changesOnly: state.changesOnly
-                    && !needsAllActivity([parsed.chip], context.changeChannels, context.channels)
-            }),
+            state: update(state, {chips: added.chips}),
             error: null
         };
     }
@@ -178,13 +194,14 @@ define([
     /**
      * The search as one request asks for it, its range brought up to date
      *
-     * @param {{chips: Array<Object>, range: Object, changesOnly: boolean}} state
+     * @param {{chips: Array<Object>, range: Object, changesOnlyChoice: boolean}} state
+     * @param {{noChangeKeys: Array<string>, changeChannels: Array<string>, channels: Object}} context
      * @param {number} nowMs
      * @param {Object} zone
      * @returns {{chips: Array<{key: string, value: string}>, range: {preset: string, from: number, to: number},
-     *     changesOnly: boolean}} A frozen copy
+     *     changesOnly: boolean}} A frozen copy; changesOnly is the switch in effect
      */
-    function snapshot(state, nowMs, zone) {
+    function snapshot(state, context, nowMs, zone) {
         var current = range.refresh(state.range, nowMs, zone);
 
         return Object.freeze({
@@ -192,7 +209,7 @@ define([
                 return Object.freeze({key: chip.key, value: chip.value});
             })),
             range: Object.freeze({preset: current.preset, from: current.from, to: current.to}),
-            changesOnly: state.changesOnly
+            changesOnly: changesSwitch(state, context).checked
         });
     }
 
@@ -230,6 +247,7 @@ define([
     return Object.freeze({
         VIEWS: VIEWS,
         needsAllActivity: needsAllActivity,
+        changesSwitch: changesSwitch,
         initial: initial,
         update: update,
         withCriterion: withCriterion,

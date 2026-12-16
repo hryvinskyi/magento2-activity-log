@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Hryvinskyi\ActivityLog\Test\Integration\Model\Search;
 
 use Hryvinskyi\ActivityLog\Api\ChannelPoolInterface;
+use Hryvinskyi\ActivityLog\Api\Data\Search\SearchCountInterface;
 use Hryvinskyi\ActivityLog\Api\Data\Search\SearchCursorInterfaceFactory;
 use Hryvinskyi\ActivityLog\Api\Data\Search\SearchPageInterface;
 use Hryvinskyi\ActivityLog\Api\Data\Search\SearchRequestInterface;
@@ -18,9 +19,11 @@ use Hryvinskyi\ActivityLog\Model\Search\ActivitySearch;
 use Hryvinskyi\ActivityLog\Model\Search\ChangeChannels;
 use Hryvinskyi\ActivityLog\Model\Search\ConditionPool;
 use Hryvinskyi\ActivityLog\Model\Search\CriteriaResolver;
+use Hryvinskyi\ActivityLog\Model\Search\HiddenActivityCount;
 use Hryvinskyi\ActivityLog\Model\Search\Query\SearchQueryBuilder;
 use Hryvinskyi\ActivityLog\Model\Search\SearchCounter;
 use Hryvinskyi\ActivityLog\Test\Integration\Model\Search\Fixture\ActionCondition;
+use Hryvinskyi\ActivityLog\Test\Integration\Model\Search\Fixture\FixedClock;
 use Hryvinskyi\ActivityLog\Test\Integration\Model\Search\Fixture\SearchFixture;
 use Magento\Framework\ObjectManager\ConfigInterface;
 use Magento\TestFramework\Fixture\DbIsolation;
@@ -310,6 +313,112 @@ class ActivitySearchTest extends TestCase
         );
     }
 
+    public function testWhatChangesOnlyHidesIsCountedInTheRangeAmongTheMatchesOfTheFilters(): void
+    {
+        $from = self::NOW_MS - 60 * self::MINUTE_MS;
+        $this->fixture->insert($from + 1, ['channel' => 'zz_change', 'actor_name' => 'Jane Doe']);
+        $this->fixture->insert($from + 2, ['channel' => 'zz_change', 'actor_name' => 'John Smith']);
+        $this->fixture->insert($from + 3, ['channel' => 'zz_request', 'actor_name' => 'Jane Doe']);
+        $this->fixture->insert($from + 4, ['channel' => 'zz_request', 'actor_name' => 'John Smith']);
+        $this->fixture->insert($from + 5, ['channel' => 'zz_other', 'actor_name' => 'John Smith']);
+        $this->fixture->insert($from - 1, ['channel' => 'zz_request', 'actor_name' => 'Jane Doe']);
+        $changes = ['zz_change' => 'zz_change'];
+
+        $unfiltered = $this->hidden($changes, $this->fixture->request($from, self::NOW_MS, [], true));
+        $filtered = $this->hidden($changes, $this->fixture->request($from, self::NOW_MS, [['by', 'jane']], true));
+        $boundedTotal = $this->createStub(SearchCountInterface::class);
+        $boundedTotal->method('getCount')->willReturn(0);
+        $boundedTotal->method('isAtLeast')->willReturn(true);
+        $pageCountingAtLeast = $this->createStub(SearchPageInterface::class);
+        $pageCountingAtLeast->method('getTotal')->willReturn($boundedTotal);
+        $besideABoundedTotal = $this->hidden(
+            $changes,
+            $this->fixture->request($from, self::NOW_MS, [], true),
+            $pageCountingAtLeast
+        );
+
+        self::assertSame(
+            [3, false],
+            [$unfiltered?->getCount(), $unfiltered?->isAtLeast()],
+            'Every activity in the range of a channel that records no changes, and none outside the range'
+        );
+        self::assertSame(
+            [1, false],
+            [$filtered?->getCount(), $filtered?->isAtLeast()],
+            'Only those the filters match; a change the filters match is not hidden'
+        );
+        self::assertSame(
+            3,
+            $besideABoundedTotal?->getCount(),
+            'A page whose total says "at least" is not taken for the changes in the range'
+        );
+    }
+
+    public function testARangeEndingInTheFutureCountsTheChangesAgainRatherThanTrustThePagesTotal(): void
+    {
+        $from = self::NOW_MS - 60 * self::MINUTE_MS;
+        $this->fixture->insert($from + 1, ['channel' => 'zz_change']);
+        $this->fixture->insert($from + 2, ['channel' => 'zz_change']);
+        $this->fixture->insert($from + 3, ['channel' => 'zz_request']);
+        $changes = ['zz_change' => 'zz_change'];
+        // The page counted one change; a second was journaled in the range before the hidden count ran
+        $earlierTotal = $this->createStub(SearchCountInterface::class);
+        $earlierTotal->method('getCount')->willReturn(1);
+        $earlierTotal->method('isAtLeast')->willReturn(false);
+        $pageCountedEarlier = $this->createStub(SearchPageInterface::class);
+        $pageCountedEarlier->method('getTotal')->willReturn($earlierTotal);
+
+        $endingLater = $this->hidden(
+            $changes,
+            $this->fixture->request($from, self::NOW_MS + self::MINUTE_MS, [], true),
+            $pageCountedEarlier
+        );
+        $endingNow = $this->hidden(
+            $changes,
+            $this->fixture->request($from, self::NOW_MS, [], true),
+            $pageCountedEarlier
+        );
+
+        self::assertSame(
+            [1, false],
+            [$endingLater?->getCount(), $endingLater?->isAtLeast()],
+            'A change the page did not count yet is not taken for a hidden activity'
+        );
+        self::assertSame(
+            2,
+            $endingNow?->getCount(),
+            'A range that ends at the server\'s time takes the changes from the page\'s exact total'
+        );
+    }
+
+    public function testNothingIsCountedAsHiddenWhereChangesOnlyHidesNothingOnAFirstPage(): void
+    {
+        $change = $this->fixture->insert(self::NOW_MS - 2, ['channel' => 'zz_change']);
+        $this->fixture->insert(self::NOW_MS - 1, ['channel' => 'zz_request']);
+        $changes = ['zz_change' => 'zz_change'];
+
+        self::assertSame(
+            1,
+            $this->hidden($changes, $this->fixture->request(0, self::NOW_MS, [], true))?->getCount(),
+            'The fixture hides one activity on the first page with the switch on'
+        );
+        self::assertNull(
+            $this->hidden($changes, $this->fixture->request(0, self::NOW_MS, [], false)),
+            'With the switch off nothing is hidden'
+        );
+        self::assertNull(
+            $this->hidden(
+                $changes,
+                $this->fixture->request(0, self::NOW_MS, [], true, 50, $this->cursorAt($change))
+            ),
+            'A page after the first carries no counts'
+        );
+        self::assertNull(
+            $this->hidden([], $this->fixture->request(0, self::NOW_MS, [], true)),
+            'With no channel recording changes the switch keeps everything'
+        );
+    }
+
     public function testConditionsRegisteredForOneKeyAreAlternatives(): void
     {
         $alpha = $this->fixture->insert(self::NOW_MS - 4, ['action' => 'a-one']);
@@ -375,6 +484,35 @@ class ActivitySearchTest extends TestCase
         self::assertInstanceOf(ActivitySearch::class, $engine);
 
         return $engine;
+    }
+
+    /**
+     * What "Changes only" hides from a search, where these channels record changes, counted beside the page the
+     * search answers with, as the search endpoint does, by a server whose time is NOW_MS
+     *
+     * @param array<string, string> $changeChannels
+     * @param SearchRequestInterface $request
+     * @param SearchPageInterface|null $page The page to count beside; the search's own unless given
+     * @return SearchCountInterface|null
+     */
+    private function hidden(
+        array $changeChannels,
+        SearchRequestInterface $request,
+        ?SearchPageInterface $page = null
+    ): ?SearchCountInterface {
+        $objectManager = Bootstrap::getObjectManager();
+        $channels = $objectManager->create(ChangeChannels::class, ['changeChannels' => $changeChannels]);
+        $queryBuilder = $objectManager->create(SearchQueryBuilder::class, ['changeChannels' => $channels]);
+        $hidden = $objectManager->create(HiddenActivityCount::class, [
+            'counter' => $objectManager->create(SearchCounter::class, [
+                'queryBuilder' => $queryBuilder,
+                'clock' => new FixedClock(self::NOW_MS),
+            ]),
+            'changeChannels' => $channels,
+        ]);
+        self::assertInstanceOf(HiddenActivityCount::class, $hidden);
+
+        return $hidden->count($request, $page ?? $this->engine($changeChannels)->search($request));
     }
 
     /**

@@ -19,7 +19,8 @@ use Magento\Framework\DB\Select;
 /**
  * The journal query of a search, in two phases
  *
- * Narrowing conditions — the time range, "changes only", the page position and every filter on an indexed column —
+ * Narrowing conditions — the time range, the channels (the request's "changes only", or the channels that record no
+ * changes when a count asks for what that switch hides), the page position and every filter on an indexed column —
  * select the candidates. Residual conditions (text matched outside indexes) are applied only to the newest
  * CANDIDATE_LIMIT candidates, which a derived table holds: the order of WHERE clauses decides nothing about what the
  * database reads first, and neither engine accepts a LIMIT inside "IN (…)" directly. A query without residual
@@ -55,20 +56,25 @@ class SearchQueryBuilder
      * @param list<ResolvedCriterion> $criteria
      * @param TimeScope $scope
      * @param bool $afterCursor Whether to start after the request's page position
+     * @param ChannelScope $channels Which channels to look at
      * @return Select
      */
     public function matches(
         SearchRequestInterface $request,
         array $criteria,
         TimeScope $scope,
-        bool $afterCursor
+        bool $afterCursor,
+        ChannelScope $channels = ChannelScope::Requested
     ): Select {
         $select = $this->connection()->select()->from(
             [self::ALIAS => $this->table()],
             ['entity_id', 'occurred_at_ms', 'channel']
         );
 
-        return $this->where($select, $this->conditions($request, $criteria, $scope, $afterCursor, self::ALIAS));
+        return $this->where(
+            $select,
+            $this->conditions($request, $criteria, $scope, $afterCursor, self::ALIAS, $channels)
+        );
     }
 
     /**
@@ -82,6 +88,7 @@ class SearchQueryBuilder
      * @param TimeScope $scope
      * @param bool $afterCursor Whether to start after the request's page position
      * @param string $alias Alias of the journal in the query the conditions go into
+     * @param ChannelScope $channels Which channels to look at
      * @return list<string>
      */
     public function conditions(
@@ -89,16 +96,17 @@ class SearchQueryBuilder
         array $criteria,
         TimeScope $scope,
         bool $afterCursor,
-        string $alias
+        string $alias,
+        ChannelScope $channels = ChannelScope::Requested
     ): array {
         $residual = $this->residual($criteria);
         if ($residual === []) {
-            return $this->narrowing($alias, $request, $criteria, $scope, $afterCursor);
+            return $this->narrowing($alias, $request, $criteria, $scope, $afterCursor, $channels);
         }
 
         $candidates = $this->where(
             $this->connection()->select()->from([self::CANDIDATE_ALIAS => $this->table()], ['entity_id']),
-            $this->narrowing(self::CANDIDATE_ALIAS, $request, $criteria, $scope, $afterCursor)
+            $this->narrowing(self::CANDIDATE_ALIAS, $request, $criteria, $scope, $afterCursor, $channels)
         )
             ->order([self::CANDIDATE_ALIAS . '.occurred_at_ms DESC', self::CANDIDATE_ALIAS . '.entity_id DESC'])
             ->limit(self::CANDIDATE_LIMIT);
@@ -119,13 +127,15 @@ class SearchQueryBuilder
      * @param list<ResolvedCriterion> $criteria
      * @param TimeScope $scope
      * @param bool $afterCursor
+     * @param ChannelScope $channels Which channels to look at
      * @return bool
      */
     public function exceedsCandidateLimit(
         SearchRequestInterface $request,
         array $criteria,
         TimeScope $scope,
-        bool $afterCursor
+        bool $afterCursor,
+        ChannelScope $channels = ChannelScope::Requested
     ): bool {
         if ($this->residual($criteria) === []) {
             return false;
@@ -133,7 +143,7 @@ class SearchQueryBuilder
 
         $candidates = $this->where(
             $this->connection()->select()->from([self::CANDIDATE_ALIAS => $this->table()], ['entity_id']),
-            $this->narrowing(self::CANDIDATE_ALIAS, $request, $criteria, $scope, $afterCursor)
+            $this->narrowing(self::CANDIDATE_ALIAS, $request, $criteria, $scope, $afterCursor, $channels)
         )->limit(self::CANDIDATE_LIMIT + 1);
 
         return $this->countOf($candidates) > self::CANDIDATE_LIMIT;
@@ -155,13 +165,14 @@ class SearchQueryBuilder
     }
 
     /**
-     * Narrowing conditions on the journal known by that alias: range, "changes only", position, indexed filters
+     * Narrowing conditions on the journal known by that alias: range, channels, position, indexed filters
      *
      * @param string $alias
      * @param SearchRequestInterface $request
      * @param list<ResolvedCriterion> $criteria
      * @param TimeScope $scope
      * @param bool $afterCursor
+     * @param ChannelScope $channels
      * @return list<string>
      */
     private function narrowing(
@@ -169,7 +180,8 @@ class SearchQueryBuilder
         SearchRequestInterface $request,
         array $criteria,
         TimeScope $scope,
-        bool $afterCursor
+        bool $afterCursor,
+        ChannelScope $channels
     ): array {
         $connection = $this->connection();
         $time = $alias . '.occurred_at_ms';
@@ -180,9 +192,9 @@ class SearchQueryBuilder
                 . ' OR ' . $connection->quoteInto($time . ' > ?', $request->getToMs()) . ')',
         }];
 
-        $changeChannels = $this->changeChannels->codes();
-        if ($request->isChangesOnly() && $changeChannels !== []) {
-            $conditions[] = $connection->quoteInto($alias . '.channel IN (?)', $changeChannels);
+        $channel = $this->channelCondition($alias, $request, $channels);
+        if ($channel !== null) {
+            $conditions[] = $channel;
         }
 
         $cursor = $request->getCursor();
@@ -200,6 +212,34 @@ class SearchQueryBuilder
         }
 
         return $conditions;
+    }
+
+    /**
+     * The condition on the channel, or null when every channel is looked at
+     *
+     * With no channel recording changes, "changes only" keeps everything, and every channel records no changes.
+     *
+     * @param string $alias
+     * @param SearchRequestInterface $request
+     * @param ChannelScope $channels
+     * @return string|null
+     */
+    private function channelCondition(string $alias, SearchRequestInterface $request, ChannelScope $channels): ?string
+    {
+        $changeChannels = $this->changeChannels->codes();
+        if ($changeChannels === []) {
+            return null;
+        }
+
+        return match ($channels) {
+            ChannelScope::Requested => $request->isChangesOnly()
+                ? $this->connection()->quoteInto($alias . '.channel IN (?)', $changeChannels)
+                : null,
+            ChannelScope::WithoutChanges => $this->connection()->quoteInto(
+                $alias . '.channel NOT IN (?)',
+                $changeChannels
+            ),
+        };
     }
 
     /**

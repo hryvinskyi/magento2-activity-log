@@ -34,9 +34,14 @@ The module records nothing by itself. Channel modules do: for example, a module 
   days" runs from the store's midnight N−1 days ago to now. A custom range is set to the minute, in the store's
   timezone.
 - **Filters panel.** It shows the same filters as the chips, and each change in one appears in the other.
-- **Changes only.** Keeps the activities of channels that record changes. It is on by default. It is off when a link
-  asks for a request's activities, or for a channel that records no changes. With no such channel installed, the page
-  does not show it.
+- **Changes only.** Keeps the activities of channels that record changes. It is on by default. While a filter asks
+  for activities without changes — a `request`, a channel that records no changes, or a key a module lists in
+  `Model\Search\NoChangeKeys` — it is off and locked, whether the filter was typed, applied from the Filters panel, or
+  came with a link or an example. When that filter is removed, your choice applies again. With no channel that
+  records changes installed, the page does not show it.
+  Beside it, the page says how many activities in the range it hides ("2,929 activities without changes are
+  hidden"), counted among those your filters match and shown as "10,000+" past 10,000. "Show them" turns the switch
+  off, as unchecking it does.
 - **Timeline or Grid.** Both show the same search. The choice and "Changes only" are remembered for each admin.
 
 Keys of the journal:
@@ -136,15 +141,19 @@ of the wrong type fails there, not in a search.
 | Contract | Registered in | What it does |
 |----------|---------------|--------------|
 | `Api\Search\SearchConditionInterface` | `conditions` of `Model\Search\ConditionPool` | Serves a key: `activityIds($value)` returns a sub-select of journal ids, or null when the value matches nothing. `isResidual()` says the condition is not indexed, so it is applied among the newest candidates only. A key may have conditions from several modules; an activity matches when it matches any of them. |
-| `Api\Search\SearchKeyDescriptionInterface` | `keyDescriptions` of `Model\Search\KeyDescriptionPool` | Presents a key: label, hint, control (`text` or `select`), options, group (`fields`, `records`, `people`, `types`, `other`), sort order, whether the Filters panel has a control for it (`isInPanel()`), a companion text box and option targets for a select, and `matchesFieldNames()` when the value names fields. Declare it as a virtual type of `Model\Search\KeyDescription\KeyDescription`. |
+| `Api\Search\SearchKeyDescriptionInterface` | `keyDescriptions` of `Model\Search\KeyDescriptionPool` | Presents a key: label, hint, control (`text` or `select`), options, group (`fields`, `records`, `people`, `types`, `other`), sort order, whether the Filters panel has a control for it (`isInPanel()`), a companion text box and option targets for a select, and `matchesFieldNames()` when the value names fields. Declare it as a virtual type of `Model\Search\KeyDescription\KeyDescription`; its argument `aclResource` (an ACL resource, empty by default) offers the key only to an admin whose role holds that resource. The pool's `all()` lists every description whatever the admin's role; the search page reads its keys from `Model\Search\OfferedKeyDescriptions`, which leaves out those the admin may not be offered. |
+| `Api\Search\RestrictedSearchKeyInterface` | implemented by a key description | `getAclResource()`: the ACL resource an admin's role must hold to be offered the key, or `''` for every role that may view the journal. A key whose resource the admin lacks is left out of the search bar's key list (`activity/suggest`), with its suggested values, and of the Filters panel. It does not stop a search by the key: a condition that serves personal data checks the permission itself. `Model\Search\KeyDescription\KeyDescription` implements it. |
 | `Api\Search\SuggestionProviderInterface` | `suggestionProviders` of `Model\Search\SuggestionPool` | Lists the values of one key that occur in the log, at most 200. One bounded query on indexed columns; the provider never caches, because the pool does. Register it under a unique name. |
 | `Api\Search\SearchExampleInterface` | `examples` of `Model\Search\ExamplePool` | An example search for the empty log: a title, filters and a range preset. The journal ships none. |
 | `Api\Search\EventDetailProviderInterface` | `detailProviders` of `Model\Search\Detail\DetailProviderPool` | Describes the activities of the channels it supports: the verb, what changed, a link to the subject, the changed fields (each saying whether it was set automatically, with their number in `withAutomaticCount()`), and how many fields kept their value (with whether their rows were recorded, so they can be opened). `detailsFor()` also receives the subject names the journal recorded. The first provider that supports a channel serves it. Without one, an activity is shown from the journal alone. |
 | `Model\Search\ChangeChannels` | `changeChannels` | The codes of channels that record changes. "Changes only" keeps these channels. |
+| `Model\Search\NoChangeKeys` | `keys` | The search keys whose matches record no changes. While a filter on one of them is in the search, "Changes only" is off and locked; the admin's choice applies again when the filter is removed. The journal lists `request`. The list names keys, not conditions, so it applies to every module that serves a listed key. |
+| `Model\Search\Example\ConfiguredExample` | a virtual type, as an item of `examples` of `Model\Search\ExamplePool` | An example search declared in `di.xml`: arguments `title` (`translate="true"`), `chips` (items of `key` and `value`) and `preset` (a range preset, default `30d`). A missing title, a malformed filter, no filter or an unknown range fails when the pool is built. |
 | `Api\Search\RecentSubjectsInterface` | injected | The subjects changed in the last 30 days as the journal recorded them, for a suggestion provider. |
 | `Api\Search\SubjectLookupInterface` | injected | Subjects the journal recorded under a name, for records that were deleted or renamed. |
 | `Api\Search\ActivityActorsInterface` | injected | The actor names of a set of activities, for a panel that narrows them by actor. |
 | `Api\Search\ActivitySearchInterface` | injected | Runs a search: `search(SearchRequestInterface)` returns a `SearchPageInterface`. |
+| `Api\Search\HiddenActivityCountInterface` | injected | How many activities "changes only" hides from a search: `count(SearchRequestInterface, SearchPageInterface)`, given the page `ActivitySearchInterface::search()` answered for the same request, returns a `SearchCountInterface` — the activities in the range that match the filters and whose channel records no changes, exact without filters and counted up to 10,000 with them (`isAtLeast()` past that) — or null for a page after the first, a request that is not "changes only", or while no channel records changes. Without filters, over a range that has ended by the server's time, it takes the changes in the range from the page's exact total rather than counting them again; a range that ends later has its changes counted again, so that a change recorded after the page was counted is never taken for a hidden activity. The search endpoint `activity/search` answers with it as `hidden` when the request asks with `hidden=1`: `{count, atLeast}` or `null`; without the parameter the field is `null` and nothing is counted. A caller that reads an answer without the field treats it as `null`. |
 
 `Api\Data\Search\*` holds the data types these contracts exchange: `SearchRequestInterface`,
 `SearchCriterionInterface`, `SearchPageInterface`, `EventViewInterface`, `EventDetailInterface`,

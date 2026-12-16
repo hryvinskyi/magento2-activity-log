@@ -15,7 +15,8 @@ use Hryvinskyi\ActivityLog\Api\Search\SearchKeyDescriptionInterface;
  * How each search key is presented
  *
  * The module that serves a key adds its description to the "keyDescriptions" argument of this type. A key has one
- * description: a later item for the same key replaces the earlier one.
+ * description: a later item for the same key replaces the earlier one. The pool lists every description, whatever the
+ * admin's role; OfferedKeyDescriptions leaves out the keys an admin may not be offered.
  *
  * @api
  */

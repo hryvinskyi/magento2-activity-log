@@ -76,13 +76,16 @@ define([
     /**
      * The explanation of a search with no match in its range, and the ways out of it
      *
-     * @param {{chips: Array<Object>, range: {from: number, to: number}}} search
+     * The title is a wording template still holding the range's place. Both it and the hint speak of changes while
+     * "Changes only" keeps changes alone, and of events otherwise.
+     *
+     * @param {{chips: Array<Object>, range: {from: number, to: number}, changesOnly: boolean}} search
      * @param {{outside: ?{count: number, atLeast: boolean}, latestOutsideMs: ?number}} page
      * @param {Object<string, string>} words
      * @param {function(number): string} formatNumber
      * @param {function(number): string} formatTime
      * @param {?{from: number, to: number}} wider WIDEN_TO's range at this moment, or null when it has none
-     * @returns {{hint: string, widen: boolean, removeLast: boolean, clearAll: boolean}}
+     * @returns {{title: string, hint: string, widen: boolean, removeLast: boolean, clearAll: boolean}}
      */
     function noResults(search, page, words, formatNumber, formatTime, wider) {
         var outside = page.outside !== null && page.outside.count > 0 ? page.outside : null,
@@ -95,7 +98,9 @@ define([
 
         if (outside !== null && page.latestOutsideMs !== null) {
             hint = wording.fill(
-                outside.count === 1 && !outside.atLeast ? words.outsideOne : words.outsideMany,
+                outside.count === 1 && !outside.atLeast
+                    ? (search.changesOnly ? words.outsideOne : words.outsideEventOne)
+                    : (search.changesOnly ? words.outsideMany : words.outsideEventMany),
                 countText(outside, words, formatNumber),
                 formatTime(page.latestOutsideMs)
             );
@@ -104,6 +109,7 @@ define([
         }
 
         return {
+            title: search.changesOnly ? words.noResultsTitle : words.noResultsEventsTitle,
             hint: hint,
             widen: widens,
             removeLast: filtered,

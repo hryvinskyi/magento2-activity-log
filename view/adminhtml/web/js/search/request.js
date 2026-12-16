@@ -8,8 +8,9 @@
  * The search endpoints' contract as the page sees it: the query string of a search, and the result page and
  * suggestion lists the server answers with, checked and copied into the page's own shapes
  *
- * Query: "from" and "to" (ms, both included), one "c[]=key:value" per chip, "changes" ("1" or "0"), "cursor" (the
- * token the previous page returned) and "limit". A body of any other shape is refused with a SearchShapeError
+ * Query: "from" and "to" (ms, both included), one "c[]=key:value" per chip, "changes" ("1" or "0"), "hidden=1" when
+ * the search asks for the count of what "Changes only" hides (countHidden; the answer's "hidden" is null otherwise),
+ * "cursor" (the token the previous page returned) and "limit". A body of any other shape is refused with a SearchShapeError
  * rather than half-rendered, and a link that is neither http(s) nor a path from the site root is refused as well:
  * links go into href attributes. Pure.
  */
@@ -19,6 +20,7 @@ define([], function () {
     var MAX_CHIPS = 20,
         MAX_LIMIT = 200,
         CHANGES_PARAM = 'changes',
+        COUNT_HIDDEN_PARAM = 'hidden',
         VERBS = ['changed', 'created', 'deleted', 'performed', 'tried_to_change', 'tried_to_delete'],
         KINDS = ['short', 'long', 'json', 'masked'],
         OUTCOMES = ['success', 'failure', 'denied'],
@@ -289,7 +291,9 @@ define([], function () {
      * @param {*} raw The decoded JSON body of a successful search
      * @returns {{events: Array<Object>, nextCursor: ?string, narrowed: boolean,
      *     total: ?{count: number, atLeast: boolean}, outside: ?{count: number, atLeast: boolean},
-     *     latestOutsideMs: ?number, overall: ?{count: number, atLeast: boolean}, journalEmpty: boolean}}
+     *     latestOutsideMs: ?number, overall: ?{count: number, atLeast: boolean}, journalEmpty: boolean,
+     *     hidden: ?{count: number, atLeast: boolean}}} hidden: what "Changes only" hides from a first page; a body
+     *     without it (an older server's, or a caller's own) reads as nothing counted
      * @throws {SearchShapeError}
      */
     function parsePage(raw) {
@@ -311,7 +315,8 @@ define([], function () {
                 ? null
                 : count(raw.latestOutsideMs, 'the latest time outside the range'),
             overall: bounded(raw.overall, 'the overall count'),
-            journalEmpty: flag(raw.journalEmpty, '"journalEmpty"')
+            journalEmpty: flag(raw.journalEmpty, '"journalEmpty"'),
+            hidden: raw.hidden === undefined ? null : bounded(raw.hidden, 'the count of hidden activities')
         };
     }
 
@@ -404,7 +409,7 @@ define([], function () {
      * The query string of a search
      *
      * @param {{range: {from: number, to: number}, chips: Array<{key: string, value: string}>,
-     *     changesOnly: boolean, cursor: ?string, limit: ?number}} search
+     *     changesOnly: boolean, countHidden: (boolean|undefined), cursor: ?string, limit: ?number}} search
      * @returns {string} Without the leading "?"
      * @throws {RangeError} On a range that ends before it starts, more than MAX_CHIPS chips or a limit out of bounds
      */
@@ -430,6 +435,9 @@ define([], function () {
             params.append('c[]', chip.key + ':' + chip.value);
         });
         params.append(CHANGES_PARAM, search.changesOnly ? '1' : '0');
+        if (search.countHidden === true) {
+            params.append(COUNT_HIDDEN_PARAM, '1');
+        }
         if (search.cursor) {
             params.append('cursor', search.cursor);
         }

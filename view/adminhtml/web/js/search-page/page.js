@@ -10,14 +10,19 @@
  *
  * The page owns the search (search/search-state.js). Each change redraws the controls, writes the search into the
  * address bar (a link to it opens the same search), hands it to the view shown — the timeline (timeline/timeline.js)
- * or the grid — sums it up beside the options, and announces it on the results element (search/search-event.js) for
- * whatever else shows results there. A part of the page that offers a filter (a grid cell's actor, channel or
- * request) asks for it with the criterion event (search/criterion-event.js); the timeline asks through its "ask"
- * option, for its actor or request alone. The ways out of an empty result (widen the range, remove the last filter,
- * clear them all, an example search) change the search here.
- * The view and "Changes only" are remembered for the admin user when the admin changes them, one save at a time so
- * the last choice is the one kept; a link that switched "Changes only" off for what it asks is not remembered as a
- * choice. A new search clears the grid's selection, so rows chosen for another search never narrow an export.
+ * or the grid — and announces it on the results element (search/search-event.js) for whatever else shows results
+ * there. The search's first page (search-page/first-page.js) feeds the line that sums it up beside the options and
+ * the note saying how many activities "Changes only" hides (search-page/changes-hidden.js); both start over with each
+ * search, so neither shows a count of the previous one.
+ * A part of the page that offers a filter (a grid cell's actor, channel or request) asks for it with the criterion
+ * event (search/criterion-event.js); the timeline asks through its "ask" option, for its actor or request alone. The
+ * ways out of an empty result (widen the range, remove the last filter, clear them all, an example search) change the
+ * search here.
+ * "Changes only" is the admin's choice, held by the search; every redraw shows the switch in effect, off and locked
+ * while a filter of the search needs activities without changes (search-page/changes-switch.js). The note's "Show
+ * them" does what unchecking the switch does. The view and the choice of "Changes only" are remembered for the admin
+ * user when the admin changes them, one save at a time so the last choice is the one kept. A new search clears the
+ * grid's selection, so rows chosen for another search never narrow an export.
  *
  * Every request has a deadline and ends with the page; the range is brought up to date before each one.
  */
@@ -41,7 +46,10 @@ define([
     'Hryvinskyi_ActivityLog/js/search-page/range-popover',
     'Hryvinskyi_ActivityLog/js/search-page/filters-panel',
     'Hryvinskyi_ActivityLog/js/search-page/grid-link',
-    'Hryvinskyi_ActivityLog/js/search-page/summary'
+    'Hryvinskyi_ActivityLog/js/search-page/summary',
+    'Hryvinskyi_ActivityLog/js/search-page/first-page',
+    'Hryvinskyi_ActivityLog/js/search-page/changes-switch',
+    'Hryvinskyi_ActivityLog/js/search-page/changes-hidden'
 ], function (
     registry,
     pageConfig,
@@ -62,7 +70,10 @@ define([
     rangePopover,
     filtersPanel,
     gridLink,
-    summaryLine
+    summaryLine,
+    firstPageReader,
+    changesSwitchView,
+    changesHiddenView
 ) {
     'use strict';
 
@@ -99,7 +110,12 @@ define([
             keys = config.keys.map(function (description) {
                 return description.key;
             }),
-            context = {keys: keys, changeChannels: config.changeChannels, channels: config.channels},
+            context = {
+                keys: keys,
+                noChangeKeys: config.noChangeKeys,
+                changeChannels: config.changeChannels,
+                channels: config.channels
+            },
             part = function (role) {
                 return root.querySelector('[data-role="' + role + '"]');
             },
@@ -110,6 +126,8 @@ define([
             },
             area = part('search-results'),
             changesOnly = part('changes-only'),
+            changesLabel = part('changes-label'),
+            changesHiddenNote = part('changes-hidden'),
             examples = part('examples'),
             grid = gridLink.create(registry, config.grid, config.timeoutMs),
             assets = timelineAssets.read(document),
@@ -117,24 +135,30 @@ define([
             summary = summaryLine.create(part('summary'), {
                 words: config.wording,
                 formatNumber: formatNumber,
-                countText: function (bounded) {
-                    return results.countText(bounded, assets.config.wording, formatNumber);
-                },
+                countText: countText
+            }),
+            changesHidden = null,
+            firstPage = firstPageReader.create({
                 search: search,
                 report: warn,
-                signal: signal
+                signal: signal,
+                onPage: function (shown, page) {
+                    summary.show(shown, page);
+                    if (changesHidden !== null) {
+                        changesHidden.show(page, shown);
+                    }
+                }
             }),
-            chosen = {view: config.preferences.view, changesOnly: config.preferences.changesOnly},
+            chosen = {view: config.preferences.view},
             preferences = latestSave.create(sendChoice),
             state = searchState.initial({
                 search: window.location.search,
                 keys: keys,
                 nowMs: clock.now(),
                 zone: zone,
-                preferences: config.preferences,
-                changeChannels: config.changeChannels,
-                channels: config.channels
+                preferences: config.preferences
             }),
+            changesSwitch = null,
             bar,
             range,
             panel,
@@ -146,6 +170,14 @@ define([
          */
         function formatNumber(value) {
             return numbers.format(value);
+        }
+
+        /**
+         * @param {{count: number, atLeast: boolean}} bounded
+         * @returns {string} The count as the results write it, "10,000+" past the bound
+         */
+        function countText(bounded) {
+            return results.countText(bounded, assets.config.wording, formatNumber);
         }
 
         /** Shows the chosen view and marks its button. */
@@ -165,14 +197,14 @@ define([
 
         /** Redraws the controls and hands the search on. */
         function publish() {
-            var current = searchState.snapshot(state, clock.now(), zone),
+            var current = searchState.snapshot(state, context, clock.now(), zone),
                 query = searchState.linkQuery(state);
 
             bar.render(state.chips);
             range.render(current.range);
             panel.sync(state.chips);
-            if (changesOnly) {
-                changesOnly.checked = state.changesOnly;
+            if (changesSwitch !== null) {
+                changesSwitch.render(searchState.changesSwitch(state, context));
             }
             if (examples) {
                 examples.hidden = state.chips.length > 0;
@@ -182,7 +214,11 @@ define([
                 '',
                 window.location.pathname + (query === '' ? '' : '?' + query) + window.location.hash
             );
-            summary.follow(current, state.view);
+            summary.show(current, null);
+            if (changesHidden !== null) {
+                changesHidden.clear();
+            }
+            firstPage.follow(current, state.view);
             grid.clearSelection();
             if (state.view === 'grid') {
                 timeline.stop();
@@ -234,9 +270,20 @@ define([
             publish();
         }
 
+        /**
+         * Sets "Changes only" as the admin chose it, remembers it and searches again
+         *
+         * @param {boolean} checked
+         */
+        function chooseChangesOnly(checked) {
+            state = searchState.update(state, {changesOnlyChoice: checked});
+            remember();
+            publish();
+        }
+
         /** Remembers the admin's view choices as they are now. */
         function remember() {
-            preferences.save({view: chosen.view, changesOnly: chosen.changesOnly});
+            preferences.save({view: chosen.view, changesOnly: state.changesOnlyChoice});
         }
 
         /**
@@ -365,15 +412,28 @@ define([
                     rangeLabel: config.wording.presets[example.preset] || ''
                 };
             }),
-            onPage: summary.report
+            onPage: firstPage.report,
+            countHidden: true
         });
         signal.addEventListener('abort', timeline.destroy, {once: true});
 
-        listen(changesOnly, 'change', function () {
-            chosen.changesOnly = changesOnly.checked;
-            remember();
-            change({changesOnly: changesOnly.checked});
-        });
+        if (changesOnly && changesLabel) {
+            changesSwitch = changesSwitchView.create(changesOnly, changesLabel, {
+                words: config.wording,
+                onChoose: chooseChangesOnly,
+                signal: signal
+            });
+        }
+        if (changesHiddenNote) {
+            changesHidden = changesHiddenView.create(changesHiddenNote, {
+                words: config.wording,
+                formatCount: countText,
+                onShow: function () {
+                    chooseChangesOnly(false);
+                },
+                signal: signal
+            });
+        }
         root.querySelectorAll('[data-role="view"]').forEach(function (button) {
             listen(button, 'click', function () {
                 if (button.dataset.view === state.view) {
@@ -394,7 +454,7 @@ define([
             }
         });
         listen(part('export'), 'click', function () {
-            grid.exportCsv(searchState.gridParam(searchState.snapshot(state, clock.now(), zone)));
+            grid.exportCsv(searchState.gridParam(searchState.snapshot(state, context, clock.now(), zone)));
         });
         listen(root, criterionEvent.NAME, function (event) {
             var criterion = criterionEvent.read(event.detail);

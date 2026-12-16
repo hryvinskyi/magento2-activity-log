@@ -13,7 +13,7 @@ use Hryvinskyi\ActivityLog\Api\Data\Search\SuggestionInterfaceFactory;
 use Hryvinskyi\ActivityLog\Api\Search\SuggestionProviderInterface;
 
 /**
- * A provider for tests that offers one value and counts how often it is asked
+ * A provider for tests that offers one value for one key and counts how often it is asked
  */
 class CountingSuggestions implements SuggestionProviderInterface
 {
@@ -25,10 +25,12 @@ class CountingSuggestions implements SuggestionProviderInterface
     /**
      * @param SuggestionInterfaceFactory $suggestionFactory
      * @param string $value
+     * @param string $key
      */
     public function __construct(
         private readonly SuggestionInterfaceFactory $suggestionFactory,
-        private readonly string $value = 'counted'
+        private readonly string $value = 'counted',
+        private readonly string $key = 'tagged'
     ) {
     }
 
@@ -37,7 +39,7 @@ class CountingSuggestions implements SuggestionProviderInterface
      */
     public function getKey(): string
     {
-        return 'tagged';
+        return $this->key;
     }
 
     /**

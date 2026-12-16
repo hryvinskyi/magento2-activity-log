@@ -24,7 +24,8 @@ define([
         'unchangedPartial', 'siblings', 'siblingsCapped', 'correlationTitle',
         'openDetails', 'dayEventsOne', 'dayEventsMany', 'dayToday', 'dayYesterday', 'changeOne', 'changeMany',
         'events', 'newestFirst', 'showingOf', 'atLeast', 'loadMore', 'loadedOf', 'loading', 'emptyLogTitle',
-        'emptyLogText', 'noResultsTitle', 'outsideOne', 'outsideMany', 'noMatch', 'nothingInRange', 'widen',
+        'emptyLogText', 'noResultsTitle', 'noResultsEventsTitle', 'outsideOne', 'outsideMany', 'outsideEventOne',
+        'outsideEventMany', 'noMatch', 'nothingInRange', 'widen',
         'removeLast', 'clearAll', 'narrow', 'loadError', 'retry']);
 
     /**

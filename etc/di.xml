@@ -33,6 +33,7 @@
     <preference for="Hryvinskyi\ActivityLog\Model\Dashboard\PreferenceStorageInterface" type="Hryvinskyi\ActivityLog\Model\Dashboard\BookmarkPreferenceStorage"/>
     <preference for="Hryvinskyi\ActivityLog\Model\Search\Preference\SearchPreferenceStorageInterface" type="Hryvinskyi\ActivityLog\Model\Search\Preference\BookmarkSearchPreferenceStorage"/>
     <preference for="Hryvinskyi\ActivityLog\Api\Search\ActivitySearchInterface" type="Hryvinskyi\ActivityLog\Model\Search\ActivitySearch"/>
+    <preference for="Hryvinskyi\ActivityLog\Api\Search\HiddenActivityCountInterface" type="Hryvinskyi\ActivityLog\Model\Search\HiddenActivityCount"/>
     <preference for="Hryvinskyi\ActivityLog\Api\Search\SubjectLookupInterface" type="Hryvinskyi\ActivityLog\Model\ResourceModel\SubjectLookup"/>
     <preference for="Hryvinskyi\ActivityLog\Api\Search\RecentSubjectsInterface" type="Hryvinskyi\ActivityLog\Model\ResourceModel\RecentSubjects"/>
     <preference for="Hryvinskyi\ActivityLog\Api\Search\ActivityActorsInterface" type="Hryvinskyi\ActivityLog\Model\ResourceModel\ActivityActors"/>
@@ -80,6 +81,16 @@
                 <item name="store" xsi:type="object">Hryvinskyi\ActivityLog\Model\Search\Journal\StoreCondition</item>
                 <item name="request" xsi:type="object">Hryvinskyi\ActivityLog\Model\Search\Journal\CorrelationCondition</item>
                 <item name="text" xsi:type="object">Hryvinskyi\ActivityLog\Model\Search\Journal\KeywordCondition</item>
+            </argument>
+        </arguments>
+    </type>
+
+    <!-- Keys whose matches record no changes: a request's activities include those without a diff, so "request"
+         switches "Changes only" off while it is in the search; other modules add their own keys -->
+    <type name="Hryvinskyi\ActivityLog\Model\Search\NoChangeKeys">
+        <arguments>
+            <argument name="keys" xsi:type="array">
+                <item name="request" xsi:type="string">request</item>
             </argument>
         </arguments>
     </type>

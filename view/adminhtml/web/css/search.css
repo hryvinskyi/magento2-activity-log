@@ -644,8 +644,10 @@
 
 .activity-search__switches {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 18px;
+    justify-content: flex-end;
+    gap: 8px 18px;
     margin-left: auto;
 }
 
@@ -665,6 +667,29 @@
     height: 15px;
     margin: 0;
     accent-color: #514943;
+}
+
+/* How many activities "Changes only" hides, with the button that shows them; wraps under the label when narrow */
+.activity-search__hidden {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+    color: #6b6b6b;
+    font-size: 12.5px;
+}
+
+.activity-search__switches .activity-search__show-hidden {
+    height: auto;
+    padding: 0;
+    font-size: 12.5px;
+}
+
+/* Locked off while a filter asks for activities without changes; the label's title says why */
+.activity-search__changes[aria-disabled="true"],
+.activity-search__changes[aria-disabled="true"] input {
+    color: #6b6b6b;
+    cursor: default;
 }
 
 .activity-search__views {
